@@ -92,7 +92,13 @@ def benchmark(days,target,vector,lag,predictor=predictions):
     _,_,validation,_=block(selection,CANDIDATES)
     chosen=min(validation,key=lambda k:(validation[k],CANDIDATES.index(k)))
     held,actual,holdout_scores,_=block(holdout,tuple(dict.fromkeys(("mean",chosen))))
-    # Selection stays frozen even if holdout underperforms; report that result.
+    # Preserve the candidate research result; use the reference for a new
+    # issue if the independent holdout does not improve by at least 5%.
+    research_candidate=chosen
+    if chosen != "mean" and (holdout_scores.get("mean",0)<=0 or
+            holdout_scores.get(chosen,float("inf"))>holdout_scores["mean"]*.95):
+        chosen="mean"
+    # This retrospective gate is not prospective model promotion.
     train=[d for d in days if d<target-timedelta(days=lag+1)][-MAX_TRAIN:]
     if len(train)<MIN_TRAIN:raise ValueError("short final training")
     final=predictor(train,[target],vector,tuple(dict.fromkeys(("mean",chosen))))
@@ -100,7 +106,9 @@ def benchmark(days,target,vector,lag,predictor=predictions):
         raise ValueError("selected candidate could not be fitted")
     def rounded(a):return [round(float(x),3) for x in a]
     return {"expected":rounded(final[chosen][0]),"baseline":rounded(final["mean"][0]),
-            "selected":chosen,"model":VERSION,"training_days":len(train),
+            "selected":chosen,"research_candidate":research_candidate,
+            "retrospective_gate":"baseline_retained" if chosen=="mean" else "candidate_passed_holdout",
+            "model":VERSION,"training_days":len(train),
             "validation_mae":{k:round(v,4) for k,v in validation.items()},
             "holdout_mae":{k:round(v,4) for k,v in holdout_scores.items()},
             "validation_days":len(selection),"holdout_days":len(holdout),
