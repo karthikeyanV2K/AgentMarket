@@ -226,10 +226,23 @@ def make_report(counts, weather, target):
                 districts={district: round(float(value), 4) for district, value in ranked})
 
 
-def verify(report, counts):
+def timely_issue(report):
+    """Legacy or late records remain archived but are not prospective evidence."""
+    try:
+        issued=pd.Timestamp(report["issued_utc"])
+        target=pd.Timestamp(report["target_hour"]).tz_localize(ZONE, ambiguous="NaT", nonexistent="NaT")
+        return issued.tzinfo is not None and not pd.isna(target) and issued<target
+    except (KeyError,ValueError,TypeError):
+        return False
+
+
+def verify(report, counts, *, scored_at=None):
     target = pd.Timestamp(report["target_hour"])
     if target not in counts.index:
         return report
+    if scored_at is not None:
+        if not timely_issue(report):return report
+        if scored_at.tzinfo is None or scored_at < target.tz_localize(ZONE)+pd.Timedelta(days=7,hours=1):return report
     actual = counts.loc[target]
     total = int(actual.sum())
     return {**report, "status": "compared_with_published_counts", "observed": total,
@@ -252,7 +265,7 @@ def calibrate(report, records, counts, target):
     pairs = []
     for old in records:
         hour = pd.Timestamp(old["target_hour"])
-        if hour <= target - pd.Timedelta(days=7, hours=1) and hour in counts.index:
+        if timely_issue(old) and hour <= target - pd.Timedelta(days=7, hours=1) and hour in counts.index:
             # Use the pre-calibration prediction where available.
             if "raw_expected_incidents" not in old and "calibration" in old:
                 continue
@@ -289,7 +302,7 @@ def refresh(source_cache=None, cache_saved=None):
         old = json.loads(entry.read_text())
         if pd.Timestamp(old["target_hour"]) >= counts.index[0]:
             issued_hours.append(old["target_hour"])
-        compared = verify(old, counts)
+        compared = verify(old, counts, scored_at=pd.Timestamp.now("UTC"))
         if compared["status"] != "pending":
             verified.append(compared)
     save(ROOT / "issued.json", issued_hours)

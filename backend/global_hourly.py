@@ -14,6 +14,7 @@ import json
 import math
 import h3
 from forecast_learning import scores, cell_scores, count
+from promotion_review import review as promotion_review
 from forecast_intervals import issued_hourly_band
 from hourly_archive import partitions,merge_history,backfill_window
 from hourly_models import benchmark as benchmark_city, VERSION as CITY_MODEL_VERSION
@@ -225,9 +226,14 @@ def source(key,prior,now,fetch=download,*,extend_history=False):
     target=today+timedelta(days=1); end=today-timedelta(days=LAG); start=end-timedelta(days=DAYS)
     base={"name":name,"country":country,"country_code":"US","timezone":zone,"source_url":f"https://{host}/d/{dataset}" if key!="boston" else f"https://{host}/dataset/crime-incident-reports-august-2015-to-date-source-new-system",
           "count_unit":"provider records by local occurrence time","frequency":"hourly","assumed_reporting_lag_days":LAG}
+    stage="target_calendar"
     try:
         if not regular_day(target,z): raise ValueError("DST transition target")
+        stage="provider_reconciliation"
         days,hours,cells,cell_hours,valid,geo,reconciled,total=aggregate_partitions(key,start,end,fetch)
+        # Never train the fallback or H3 models on incomplete occurrence days.
+        days=[d for d in days if d in reconciled]
+        if len(days)<TRAIN+TEST:raise ValueError("insufficient reconciled training days")
         v=lambda d:[hours[d][h] for h in range(24)]
         # Keep only complete aggregate city-hour vectors; current source revisions
         # replace old counts, but incomplete windows never produce invented zeros.
@@ -249,6 +255,7 @@ def source(key,prior,now,fetch=download,*,extend_history=False):
                 except (ValueError,KeyError,TypeError,OSError,TimeoutError):
                     archive_state="older_window_unavailable"
             else:archive_state="rolling_year_boundary"
+        stage="model_and_issuance"
         # Keep original baseline model as fallback if advanced fitting is unavailable.
         schedule,b,c,selected,replay=fit(days,target,v)
         model=MODEL; choice="weekday" if selected else "mean"
@@ -276,6 +283,14 @@ def source(key,prior,now,fetch=download,*,extend_history=False):
                            "benchmark":{k:x for k,x in benchmark_meta.items() if k!="replay"},
                            **({"interval":interval} if interval else {})})
         current=next(i for i in issued if i["day"]==target.isoformat())
+        # On an issuance retry, report frozen model selection metrics rather
+        # than misleadingly attaching a fresh candidate to an old forecast.
+        frozen=current.get("benchmark",{})
+        if frozen.get("holdout_mae") and current.get("selected") in frozen["holdout_mae"]:
+            b=frozen["holdout_mae"]["mean"];c=frozen["holdout_mae"][current["selected"]]
+        elif current.get("issued_at")!=now.isoformat():
+            old_metrics=prior.get("metrics",{})
+            b=old_metrics.get("baseline_mae");c=old_metrics.get("candidate_mae")
         ref=current.get("baseline")
         baseline_metadata={}
         if isinstance(ref,list) and len(ref)==24 and count(ref[0]):
@@ -356,17 +371,18 @@ def source(key,prior,now,fetch=download,*,extend_history=False):
                 "issued_days":issued[-CITY_LEDGER_DAYS:],"issued":history[-48:],
                 "metrics":{"model":current.get("model",MODEL),"training_days":current.get("benchmark",{}).get("training_days",TRAIN),
                            "backtest_days":benchmark_meta.get("holdout_days",TEST),"baseline_mae":b,"candidate_mae":c,
-                           "selected":current.get("selected"),"benchmark":{k:x for k,x in benchmark_meta.items() if k!="replay"},
+                           "selected":current.get("selected"),"benchmark":frozen,
                            "recent_backtest":backtest[-24:],**baseline_metadata,
                            "expected":current["expected"][0],"comparison_kind":"lag-matched retrospective selection and holdout; independent prospective scoring reported separately; publication vintages unavailable"},
                 "h3":{"resolution":8,"frequency":"day","target":target.isoformat(),"state":"forecast_available" if hexes else "insufficient_geocoded_history",
                       "cells":hexes,"coverage":"selected geocoded provider records only; scoring requires all records geocoded on the target day; no individual or exact-location forecast"},
                 "h3_issued":previous_hex,"h3_hourly_issued":hourly_hex,"h3_geometry":issuance_geometry(hourly_hex),
                 "prospective":scores(issued[-CITY_LEDGER_DAYS:]),
+                "promotion_review":promotion_review(issued[-CITY_LEDGER_DAYS:],current.get("model"),current.get("selected"),zone,LAG,now),
                 "h3_prospective":cell_scores(previous_hex),
                 "h3_hourly_prospective":cell_scores(hourly_hex,hourly=True)}
-    except (ValueError,KeyError,TypeError,OSError,TimeoutError):
-        return {**base,**prior,"state":"retained_after_error" if prior.get("forecast") else "insufficient_or_unavailable",
+    except (ValueError,KeyError,TypeError,OSError,TimeoutError) as exc:
+        return {**base,**prior,"last_attempt_at":now.isoformat(),"failure_stage":stage,"failure_kind":type(exc).__name__,"state":"retained_after_error" if prior.get("forecast") else "insufficient_or_unavailable",
                 "reason":"Official source incomplete, stale, over budget, or unavailable; no new issue"}
 
 def refresh(prior=None,now=None,fetch=download,toronto_fetch=None):

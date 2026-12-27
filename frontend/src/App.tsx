@@ -1,6 +1,7 @@
 import { Icon } from "./AppParts";
 import ForecastMonitor from "./ForecastMonitor";
 import HistoryValidation from "./HistoryValidation";
+import Phase29Validation from "./Phase29Validation";
 
 export default function App() {
   return <div className="app-bg min-h-screen">
@@ -19,9 +20,11 @@ export default function App() {
         <a href="#verification"><Icon name="engine" />Actuals</a>
         <a href="#retraining"><Icon name="forecast" />Model</a>
         <a href="#history-validation"><Icon name="engine" />Archive validation</a>
+        <a href="#prospective-audit"><Icon name="engine" />Forecast evidence</a>
       </nav>
       <ForecastMonitor />
       <HistoryValidation />
+      <Phase29Validation />
     </main>
   </div>;
 }
