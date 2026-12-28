@@ -1,0 +1,84 @@
+{
+  "dataset": "incidents_part1_part2",
+  "files": [
+    {
+      "bytes": 8615,
+      "file": "philadelphia-2020.csv.gz",
+      "rows": 366,
+      "sha256": "491429af97793544bd6ad359e913ba9dbfe2354c727f36ca6f1c93c9481ce3be"
+    },
+    {
+      "bytes": 8515,
+      "file": "philadelphia-2021.csv.gz",
+      "rows": 365,
+      "sha256": "54b6c664da08df06f1187dc84957fb07dc20b648f818b7b7ffd2b701e85925da"
+    },
+    {
+      "bytes": 8743,
+      "file": "philadelphia-2022.csv.gz",
+      "rows": 365,
+      "sha256": "d811dd537848ff2eb9087a63e6ca27f3e5fb3ce73e82e9a1e34476f32e135f51"
+    },
+    {
+      "bytes": 8985,
+      "file": "philadelphia-2023.csv.gz",
+      "rows": 365,
+      "sha256": "087fddffdcfe44fcc7dff7bf9b5bf65cf12582ef247990321b20769de641ff81"
+    },
+    {
+      "bytes": 8932,
+      "file": "philadelphia-2024.csv.gz",
+      "rows": 366,
+      "sha256": "acabdab418dc5fab685bafcc3cfd0aa4aaca075ea64e0be49c4a8092abb4aac4"
+    },
+    {
+      "bytes": 8819,
+      "file": "philadelphia-2025.csv.gz",
+      "rows": 365,
+      "sha256": "f94134642284cbd402ec39d8911d17e60e03b37612bc0d29570c0a6cef425cce"
+    }
+  ],
+  "limitations": [
+    "Dispatch timestamps do not identify when an offence happened.",
+    "Missing bins remain unknown; DST repeated wall hours are aggregated."
+  ],
+  "retrieved_at": "2026-12-28T18:14:50.248666+00:00",
+  "schema": 1,
+  "source": "City of Philadelphia Police incidents, Parts I and II",
+  "source_url": "https://phl.carto.com/api/v2/sql",
+  "status": "historical_only",
+  "timezone": "America/New_York",
+  "unit": "provider incident records by dispatch time, not occurrence time",
+  "years": {
+    "2020": {
+      "missing_hour_bins": 44,
+      "observed_hour_bins": 8740,
+      "reported_rows": 134411
+    },
+    "2021": {
+      "missing_hour_bins": 36,
+      "observed_hour_bins": 8724,
+      "reported_rows": 134383
+    },
+    "2022": {
+      "missing_hour_bins": 23,
+      "observed_hour_bins": 8737,
+      "reported_rows": 151208
+    },
+    "2023": {
+      "missing_hour_bins": 12,
+      "observed_hour_bins": 8748,
+      "reported_rows": 169023
+    },
+    "2024": {
+      "missing_hour_bins": 19,
+      "observed_hour_bins": 8765,
+      "reported_rows": 160389
+    },
+    "2025": {
+      "missing_hour_bins": 111,
+      "observed_hour_bins": 8649,
+      "reported_rows": 152563
+    }
+  }
+}

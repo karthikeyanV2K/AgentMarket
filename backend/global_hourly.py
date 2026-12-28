@@ -92,7 +92,7 @@ def download_boston(start,end):
     if n<=0:raise ValueError("empty source partition")
     rows=[];seen=set()
     for offset in range(0,n,PAGE):
-        page=sql(f'SELECT "{ident}","{stamp}","{lat}","{lon}" FROM "{dataset}" WHERE {where} ORDER BY "{ident}" LIMIT {PAGE} OFFSET {offset}')
+        page=sql(f'SELECT "{ident}","{stamp}","HOUR","{lat}","{lon}" FROM "{dataset}" WHERE {where} ORDER BY "{ident}" LIMIT {PAGE} OFFSET {offset}')
         if len(page)!=min(PAGE,n-offset):raise ValueError("incomplete page")
         for r in page:
             if r.get(ident) is None or r[ident] in seen:raise ValueError("missing or duplicated ID")
@@ -105,6 +105,21 @@ def regular_day(day, zone):
     b=datetime.combine(day+timedelta(days=1),datetime.min.time(),zone)
     return b.astimezone(timezone.utc)-a.astimezone(timezone.utc)==timedelta(days=1)
 
+def boston_wall_time(raw, hour):
+    # CKAN exposes local wall time tagged +00; the separately published
+    # HOUR column corroborates it. Never convert this value from UTC.
+    t=datetime.fromisoformat(raw)
+    if len(raw)<16 or (t.tzinfo is not None and t.utcoffset()!=timedelta(0)):
+        raise ValueError("unexpected Boston timestamp")
+    if not str(hour).isdigit() or int(hour)!=t.hour:
+        raise ValueError("Boston timestamp/HOUR mismatch")
+    return t.replace(tzinfo=None)
+
+def newyork_latest():
+    host,dataset=SOURCES["newyork"][3:5]
+    rows=request(f"https://{host}/resource/{dataset}.json",{"$select":"max(cmplnt_fr_dt) as latest"})
+    return date.fromisoformat(rows[0]["latest"][:10])
+
 def aggregate(key,rows,start,end):
     _,_,zone,_,_,_,stamp,clock,lat,lon=SOURCES[key]
     z=ZoneInfo(zone)
@@ -114,7 +129,9 @@ def aggregate(key,rows,start,end):
         raw=None
         try:
             raw=row[stamp]
-            if clock:
+            if key=="boston":
+                t=boston_wall_time(raw,row["HOUR"])
+            elif clock:
                 clock_value=row[clock]
                 if key=="austin":
                     if not str(clock_value).isdigit() or len(str(clock_value))>4:raise ValueError("invalid HHMM")
@@ -230,6 +247,13 @@ def source(key,prior,now,fetch=download,*,extend_history=False):
     try:
         if not regular_day(target,z): raise ValueError("DST transition target")
         stage="provider_reconciliation"
+        if key=="newyork" and fetch is download:
+            latest=newyork_latest()
+            if latest<end-timedelta(days=1):
+                return {**base,**prior,"state":"retained_after_error" if prior.get("forecast") else "insufficient_or_unavailable",
+                        "failure_stage":"provider_reporting_cutoff","failure_kind":"DelayedPublication",
+                        "provider_latest_date":latest.isoformat(),"last_attempt_at":now.isoformat(),
+                        "reason":f"Official batch feed ends {latest}; expected through {end-timedelta(days=1)}. No new issuance."}
         days,hours,cells,cell_hours,valid,geo,reconciled,total=aggregate_partitions(key,start,end,fetch)
         # Never train the fallback or H3 models on incomplete occurrence days.
         days=[d for d in days if d in reconciled]

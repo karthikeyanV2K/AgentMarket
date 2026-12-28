@@ -16,6 +16,7 @@ LIVE = "gnap-fj3t"
 CLOSED = "2zdj-bwza"
 REPORTS = "wg3w-h783"
 H = pd.Timedelta(hours=1)
+MAX_HISTORY_LAG_DAYS = 14
 
 
 def hourly_counts(dataset, start):
@@ -24,12 +25,33 @@ def hourly_counts(dataset, start):
     group = f"date_trunc_ymd({stamp}),date_extract_hh({stamp})"
     rows = json.loads(fetch(URL.format(dataset), {
         "$select": f"date_trunc_ymd({stamp}) as day,date_extract_hh({stamp}) as hr,"
-                   f"count(distinct {key}) as n,max({stamp}) as latest",
+                   f"count(distinct {key}) as n,count(*) as rows,count({key}) as keyed,max({stamp}) as latest",
         "$where": f"{stamp} >= '{start.date()}'", "$group": group, "$limit": 10000}))
     if not rows or len(rows) >= 10000:
         raise ValueError("Empty or truncated DataSF response")
-    series = pd.Series({pd.Timestamp(r["day"]) + int(r["hr"]) * H: int(r["n"]) for r in rows})
-    return series.sort_index(), max(pd.Timestamp(r["latest"]) for r in rows)
+    bins, raw = {}, {}
+    latest = max(pd.Timestamp(r["latest"]) for r in rows)
+    for r in rows:
+        day, hour, n = pd.Timestamp(r["day"]), int(r["hr"]), int(r["n"])
+        total, keyed = int(r["rows"]), int(r["keyed"])
+        slot = day + hour * H
+        if (day != day.normalize() or not 0 <= hour < 24 or slot in bins
+                or not 0 < n <= keyed == total or day < start.normalize()
+                or pd.Timestamp(r["latest"]).floor("h") != slot):
+            raise ValueError("Invalid DataSF aggregate")
+        bins[slot] = n
+        raw[day] = raw.get(day, 0) + total
+    if dataset != LIVE:
+        daily = json.loads(fetch(URL.format(dataset), {
+            "$select": f"date_trunc_ymd({stamp}) as day,count(*) as n",
+            "$where": f"{stamp} >= '{start.date()}'", "$group": f"date_trunc_ymd({stamp})",
+            "$limit": 1000}))
+        daily_counts = {pd.Timestamp(r["day"]): int(r["n"]) for r in daily}
+        if (len(daily_counts) != len(daily)
+                or {d:n for d,n in daily_counts.items() if d < latest.normalize()}
+                != {d:n for d,n in raw.items() if d < latest.normalize()}):
+            raise ValueError("DataSF daily and hourly counts do not reconcile")
+    return pd.Series(bins).sort_index(), latest
 
 
 def _cached_history(cache, today):
@@ -44,8 +66,8 @@ def _cached_history(cache, today):
             if not all(type(v) is int and v >= 0 for v in data.values()):
                 return None
             series = pd.Series({pd.Timestamp(k): v for k, v in data.items()}).sort_index()
-            if (series.index[0] != start or series.index[-1] < today - 5 * 24 * H
-                    or series.index[-1] >= today or
+            if (series.index[0] != start or series.index[-1] < today - (MAX_HISTORY_LAG_DAYS * 24 + 1) * H
+                    or series.index[-1] >= today or series.index[-1].hour != 23 or
                     not series.index.equals(pd.date_range(start, series.index[-1], freq="h"))
                     or (series.resample("D").sum() == 0).any()):
                 return None
@@ -65,7 +87,10 @@ def history(today, source_cache=None, cache_saved=None):
             save(path, remote)
             return values
     if path.exists():
-        cache = json.loads(path.read_text())
+        try:
+            cache = json.loads(path.read_text())
+        except (ValueError, OSError):
+            cache = {}
         values = _cached_history(cache, today)
         if values is not None:
             if cache_saved is not None:
@@ -75,9 +100,11 @@ def history(today, source_cache=None, cache_saved=None):
     values = []
     for dataset in (REPORTS, CLOSED):
         counts, latest = hourly_counts(dataset, start)
-        if latest < today - 4 * 24 * H or counts.index.min() >= start + 24 * H:
+        cutoff = min(latest.normalize(), today)
+        if (cutoff < today - MAX_HISTORY_LAG_DAYS * 24 * H
+                or latest.normalize() > today or counts.index.min() >= start + 24 * H):
             raise ValueError("DataSF history is stale or incomplete")
-        index = pd.date_range(start, latest.normalize(), freq="h", inclusive="left")
+        index = pd.date_range(start, cutoff, freq="h", inclusive="left")
         totals = counts.reindex(index, fill_value=0)
         if (totals.resample("D").sum() == 0).any():
             raise ValueError("Missing day in DataSF history")
@@ -166,7 +193,11 @@ def refresh(source_cache=None, cache_saved=None):
     data = dict(city="San Francisco", timezone=ZONE, fetched_at=now.isoformat(),
                 latest_dispatch=latest.isoformat(), recent_hour=last.isoformat(),
                 recent_dispatches=int(live.loc[last]), forecast=json.loads(path.read_text()),
-                prospective=score(records, reports, now))
+                prospective=score(records, reports, now),
+                reporting_history=dict(reports_through=reports.index[-1].isoformat(),
+                    closed_dispatch_through=closed.index[-1].isoformat(),
+                    max_history_lag_days=MAX_HISTORY_LAG_DAYS, actuals_maturity_hours=169,
+                    dispatch_freshness_minutes=45))
     save(STORE / "latest.json", data)
     print(json.dumps(data), flush=True)
 

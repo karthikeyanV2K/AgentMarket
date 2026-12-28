@@ -1,7 +1,8 @@
 import { useState } from "react";
 import evidence from "../../data/phase29-validation.json";
+import phl from "../../data/hourly-history/philadelphia-validation.json";
 
-type LiveLocation = {name:string; state:string; through?:string; failure_stage?:string; promotion_review?:{state:string;complete_days:number;required_days:number;blocks?:{first:string;last:string;model_mae:number;baseline_mae:number;gain_pct:number|null}[]}};
+type LiveLocation = {name:string; state:string; through?:string; provider_latest_date?:string; reason?:string; failure_stage?:string; promotion_review?:{state:string;complete_days:number;required_days:number;blocks?:{first:string;last:string;model_mae:number;baseline_mae:number;gain_pct:number|null}[]}};
 export default function Phase29Validation() {
   const a=evidence.public_audit, la=evidence.los_angeles;
   const [live,setLive]=useState<Record<string,LiveLocation>|null>(null);
@@ -28,7 +29,7 @@ export default function Phase29Validation() {
     <p aria-live="polite" className="monitor-meta">{status}</p>
     <div style={{overflowX:"auto"}} tabIndex={0} aria-label="City model evidence">
       <table style={{width:"100%",textAlign:"left",fontSize:13}}><thead><tr><th>City</th><th>Provider through</th><th>Complete paired days</th><th>Review state</th></tr></thead>
-        <tbody>{live?Object.entries(live).map(([key,l])=><tr key={key}><th scope="row">{l.name}</th><td>{l.through??"—"}</td><td>{l.promotion_review?.complete_days??"—"}</td><td>{(l.promotion_review?.state??l.failure_stage??l.state).replaceAll("_"," ")}</td></tr>):Object.entries(a.cities).map(([key,l])=><tr key={key}><th scope="row">{key}</th><td>{l.through??"—"}</td><td>{l.strict_review.complete_days}</td><td>{l.state!=="forecast_available"?l.state.replaceAll("_"," "):l.strict_review.state.replaceAll("_"," ")}</td></tr>)}</tbody>
+        <tbody>{live?Object.entries(live).map(([key,l])=><tr key={key}><th scope="row">{l.name}</th><td>{l.provider_latest_date??l.through??"—"}</td><td>{l.promotion_review?.complete_days??"—"}</td><td>{(l.failure_stage??l.promotion_review?.state??l.state).replaceAll("_"," ")}{l.failure_stage&&l.reason?<div className="monitor-meta">{l.reason}</div>:null}</td></tr>):Object.entries(a.cities).map(([key,l])=><tr key={key}><th scope="row">{key}</th><td>{l.through??"—"}</td><td>{l.strict_review.complete_days}</td><td>{l.state!=="forecast_available"?l.state.replaceAll("_"," "):l.strict_review.state.replaceAll("_"," ")}</td></tr>)}</tbody>
       </table>
     </div>
     <h3>Los Angeles historical expansion</h3>
@@ -39,6 +40,14 @@ export default function Phase29Validation() {
       {(["180d","365d","730d"] as const).map(k=><tr key={k}><th scope="row">{k}{k===la.selected?" · selected":""}</th><td>{la.mae["2022"][k].toFixed(2)}</td><td>{la.mae["2023"][k].toFixed(2)}</td><td>{la.mae["2024"][k].toFixed(2)}</td></tr>)}
       </tbody></table>
     </div>
-    <p className="monitor-warning">Legacy LAPD data was frozen after the reporting-system transition. This archive is not live coverage. No model is promoted automatically, and no exact incident time or street location is inferred.</p>
+    <h3>Philadelphia historical expansion</h3>
+    <p>{phl.reported_rows.toLocaleString()} official police records · {phl.observed_hour_bins.toLocaleString()} observed hourly bins · 2020–2025. <a href={phl.source_url} target="_blank" rel="noreferrer">City source</a>.</p>
+    <p>Dispatch time, not offence occurrence. History selected on 2022, tested on 2023–2025 with a simulated 21-day reporting delay.</p>
+    <div style={{overflowX:"auto"}} tabIndex={0} aria-label="Philadelphia historical error">
+      <table style={{width:"100%",textAlign:"left",fontSize:13}}><thead><tr><th>Training history</th><th>2022</th><th>2023</th><th>2024</th><th>2025</th></tr></thead><tbody>
+      {(["180d","365d","730d"] as const).map(k=><tr key={k}><th scope="row">{k}{k===phl.selected?" · selected":""}</th>{(["2022","2023","2024","2025"] as const).map(y=><td key={y}>{phl.mae[y][k].toFixed(2)}</td>)}</tr>)}
+      </tbody></table>
+    </div>
+    <p className="monitor-warning">Philadelphia is historical only. Legacy LAPD data was frozen after the reporting-system transition. This archive is not live coverage. No model is promoted automatically, and no exact incident time or street location is inferred.</p>
   </section>;
 }

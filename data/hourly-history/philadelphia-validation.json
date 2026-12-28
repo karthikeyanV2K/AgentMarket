@@ -1,0 +1,57 @@
+{
+  "historical_only": true,
+  "holdouts": [
+    "2023",
+    "2024",
+    "2025"
+  ],
+  "limitations": [
+    "21-day simulated publication embargo; no historical publication vintages.",
+    "Dispatch counts only; not exact occurrence time or prospective evidence."
+  ],
+  "mae": {
+    "2022": {
+      "180d": 3.8074,
+      "365d": 3.7777,
+      "730d": 4.0125
+    },
+    "2023": {
+      "180d": 4.0537,
+      "365d": 3.9709,
+      "730d": 4.2345
+    },
+    "2024": {
+      "180d": 4.1285,
+      "365d": 3.9848,
+      "730d": 3.8917
+    },
+    "2025": {
+      "180d": 4.0999,
+      "365d": 3.93,
+      "730d": 3.9872
+    }
+  },
+  "manifest_sha256": "eccef052f17df6a9de81b66bcc7784ad2470ce280fbd336dbc29ed964b7d5a4b",
+  "observed_hour_bins": 52363,
+  "reported_rows": 901977,
+  "schema": 1,
+  "scored_hours": {
+    "2022": 7713,
+    "2023": 8724,
+    "2024": 8717,
+    "2025": 8457
+  },
+  "selected": "365d",
+  "selection": "2022",
+  "source": "City of Philadelphia Police incidents, Parts I and II",
+  "source_url": "https://phl.carto.com/api/v2/sql",
+  "unit": "provider incident records by dispatch time, not occurrence time",
+  "years": [
+    "2020",
+    "2021",
+    "2022",
+    "2023",
+    "2024",
+    "2025"
+  ]
+}
