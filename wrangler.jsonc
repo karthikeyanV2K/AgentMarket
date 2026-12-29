@@ -1,22 +1,7 @@
 {
-  "name": "forecast-crime",
-  "main": "cloudflare/worker.mjs",
-  "compatibility_date": "2026-12-16",
-  "workers_dev": true,
-  "observability": { "enabled": true },
-  "triggers": { "crons": ["7,17 * * * *"] },
-  "d1_databases": [{
-    "binding": "FORECAST_DB",
-    "database_name": "forecast-crime",
-    "database_id": "87ea8845-1926-4c12-ac1e-9cb14d1c05d5"
-  }],
-  "build": {
-    "command": "npm --prefix frontend ci && npm --prefix frontend run build"
-  },
-  "assets": {
-    "directory": "./frontend/dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*", "/hourly", "/hourly/", "/world.svg"]
-  }
+  "name": "agentmarket",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-28",
+  "assets": {"directory":"public","binding":"ASSETS","run_worker_first":true},
+  "d1_databases": [{"binding":"DB","database_name":"agentmarket-db","database_id":"REPLACE_WITH_NEW_DATABASE_ID","migrations_dir":"migrations"}]
 }

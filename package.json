@@ -1,0 +1,1 @@
+{"name":"agentmarket","version":"0.1.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"test":"node --test","check":"node --check src/worker.mjs && node --check public/app.js","dev":"npx wrangler dev","deploy":"npx wrangler deploy"}}
