@@ -1,2 +1,0 @@
-# H3 for standalone offline evaluation; also installed by requirements.txt.
-h3>=4.1,<5

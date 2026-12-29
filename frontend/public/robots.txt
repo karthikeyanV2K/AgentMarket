@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /api/
-Sitemap: https://forecast-crime.mr-v2k.workers.dev/sitemap.xml
