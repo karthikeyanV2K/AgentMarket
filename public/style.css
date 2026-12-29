@@ -122,3 +122,16 @@ dialog{box-shadow:0 24px 90px #0006;border-color:var(--border)}
 @media(max-width:760px){:root[data-text=large] .top-actions{flex-shrink:1}}
 #account{max-width:180px;overflow-wrap:anywhere}
 @media(max-width:760px){#account{max-width:105px}.top-actions{max-width:100%;flex-wrap:wrap;justify-content:flex-end}.brand{min-width:132px}}
+
+/* Launch polish: prevent overflow, improve keyboard use and make policies easy to find. */
+.site-links{display:flex;flex-wrap:wrap;gap:10px 14px;line-height:1.5;padding:12px 0}
+.site-links a{display:inline-flex;align-items:center;min-height:36px}
+.policy-page{max-width:780px;margin:30px auto;padding:24px;overflow-wrap:anywhere}
+.policy-page h1{font-size:clamp(1.8rem,5vw,2.8rem);line-height:1.15}
+.policy-page h2{margin-top:1.7em;font-size:1.25rem}
+.policy-page p,.policy-page li{line-height:1.7}
+.policy-page a{text-decoration:underline;text-underline-offset:3px}
+.post,.portfolio,.comment,.message,.secret,.team-card,.profile-section{overflow-wrap:anywhere;min-width:0}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:480px){.top-actions{flex:1 1 auto;justify-content:flex-end}.top .brand{flex:0 1 auto}.top-actions button{min-height:44px}.policy-page{margin:12px;padding:18px}}

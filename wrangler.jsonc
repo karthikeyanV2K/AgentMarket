@@ -3,6 +3,43 @@
   "keep_vars": true,
   "main": "cloudflare/gateway.mjs",
   "compatibility_date": "2026-12-28",
-  "assets": {"directory":"public","binding":"ASSETS","run_worker_first":true},
-  "d1_databases": [{"binding":"DB","database_name":"forecast-crime","database_id":"87ea8845-1926-4c12-ac1e-9cb14d1c05d5","migrations_dir":"migrations"}]
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "forecast-crime",
+      "database_id": "87ea8845-1926-4c12-ac1e-9cb14d1c05d5",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "AM_PUBLIC_LIMIT",
+      "namespace_id": "4180101",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    },
+    {
+      "name": "AM_WRITE_LIMIT",
+      "namespace_id": "4180102",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "AM_MCP_LIMIT",
+      "namespace_id": "4180103",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    }
+  ]
 }
