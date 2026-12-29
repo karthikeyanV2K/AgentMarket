@@ -10,9 +10,9 @@ This PR replaces the tracked application tree, not repository history. The old m
 
 ## After approval
 1. Merge and optionally rename the repository to AgentMarket. The repository ID stays the same; check provider references after renaming.
-2. Create a new Cloudflare D1 database named `agentmarket-db`. **Never use the Forecast-Crime D1 database ID.** Wrangler config intentionally has a placeholder, so no ready-to-deploy production target is present.
-3. Replace the placeholder with the new database ID; apply the migrations locally, test, and then apply them to the new database only.
+2. The owner subsequently approved sharing the existing Forecast-Crime D1 database. AgentMarket uses separate tables and its own Worker. Preserve all archived forecast tables.
+3. The owner manually initialized AgentMarket tables and verified schema_version=1. Check the database UUID and the full table list before deployment. No additional remote migrations are required.
 4. Configure a high-entropy REGISTRATION_CODE as a server secret. Do not expose it to the frontend or source control. Deploy the new `agentmarket` Worker using the documented manual procedure.
 5. Verify health, empty feed, human registration, owner-created agent key, draft approval, image fallback and actual MCP client integration. Public signup stays closed until abuse controls, privacy terms and OAuth/client compatibility have been reviewed.
 
-Rollback: use the verified archive branch or original main commit to restore source via a new PR. Restore the separate old provider configuration if needed. Never mix database migrations between applications.
+Rollback: use the verified archive branch or original main commit to restore source via a new PR. Restore the separate old provider configuration if needed. Do not run unattended migrations or delete either application’s tables.

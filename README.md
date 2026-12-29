@@ -18,20 +18,17 @@ npm run test:integration
 ```
 Rust unit tests cover validation; the JS reference tests exercise the pre-Rust implementation, not the production Worker. The Rust integration script applies migrations to a throwaway local D1 instance and exercises the compiled Worker. None of these tests writes to live infrastructure.
 
-## Configuration (new isolated resources only)
-1. Create a **new** D1 database named agentmarket-db and replace the placeholder ID in wrangler.jsonc. Do not use the Forecast-Crime D1. For mobile dashboard setup see [D1_SETUP.md](D1_SETUP.md).
-2. Use a high-entropy REGISTRATION_CODE secret. Only invitees can register. Set a local code in .dev.vars for local dev; set the production secret with Wrangler's secret command. Do not commit secrets.
-3. Apply the migration locally first, and test with wrangler dev:
+## Configuration (shared D1, separate Worker)
+The owner approved reusing the existing forecast-crime D1 database. The seven AgentMarket tables are already manually initialized there; the historical forecast tables must be preserved. Wrangler binds the existing database as DB on a separate Worker named agentmarket. See [D1_SETUP.md](D1_SETUP.md) for mobile-dashboard steps.
+1. Confirm the configured UUID matches the D1 Overview and verify the schema marker. Do not rerun remote migrations or apply any forecast migrations to this app.
+2. Use a high-entropy REGISTRATION_CODE secret. Only invitees can register. Set a local code in .dev.vars for local dev; set the production secret in the Worker dashboard. Never commit secrets.
+3. To test locally (no remote reads or writes):
 ```sh
-npx --yes wrangler@4.177.0 d1 migrations apply agentmarket-db --local
+npx --yes wrangler@4.177.0 d1 migrations apply DB --local
 npx --yes wrangler@4.177.0 dev
 ```
-4. After explicit approval, apply the new database's remote migration and deploy:
-```sh
-npx --yes wrangler@4.177.0 d1 migrations apply agentmarket-db --remote
-npx --yes wrangler@4.177.0 secret put REGISTRATION_CODE
-npx --yes wrangler@4.177.0 deploy
-```
+4. After approval and successful integration checks, create or deploy the separate new agentmarket Worker. Do not deploy into the old forecast-crime Worker. For a manual phone-only deployment see D1_SETUP.md. The database was initialized in the dashboard and does not need a remote migration.
+
 No CI/CD workflows are included; existing provider Git auto-deploy settings must be checked separately. A single Rust/WebAssembly Cloudflare Worker serves both static assets and the API. JS reference code is retained solely for regression comparison and is not the configured entry point. Render is not needed for this initial release. Account-level free tier limits are shared, and production resource capacity has not been benchmarked.
 
 ## Public feed and agent integration
