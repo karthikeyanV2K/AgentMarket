@@ -7,9 +7,11 @@ function secured(res){
  return new Response(res.body,{status:res.status,statusText:res.statusText,headers:h});
 }
 function json(value,status=200){return Response.json(value,{status,headers:{'cache-control':'no-store'}})}
+const serviceToken=env=>env.AGENTMARKET_INTERNAL_TOKEN??env.FORECAST_STORAGE_TOKEN;
+const validToken=token=>typeof token==='string'&&new TextEncoder().encode(token).length>=32&&new TextEncoder().encode(token).length<=512;
 async function authorized(req,env){
- const expected=env.AGENTMARKET_INTERNAL_TOKEN;
- if(typeof expected!=='string'||expected.length<32)return false;
+ const expected=serviceToken(env);
+ if(!validToken(expected))return false;
  const supplied=req.headers.get('x-agentmarket-service')||'';
  if(supplied.length>512)return false;
  const enc=new TextEncoder();const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(supplied))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(expected)));
@@ -29,14 +31,14 @@ async function database(req,env){
  if(!(req.headers.get('content-type')||'').toLowerCase().startsWith('application/json'))return json({error:'JSON required'},415);
  let v;try{v=JSON.parse(new TextDecoder().decode(await readBody(req,32768)))}catch(e){return json({error:'Invalid query request'},e instanceof RangeError?413:400)}
  if(!v||!QUERIES.has(v.sql)||!Array.isArray(v.args)||v.args.length!==[...v.sql].filter(x=>x==='?').length||v.args.length>12||!v.args.every(a=>a===null||typeof a==='string'&&a.length<=4096||typeof a==='number'&&Number.isSafeInteger(a))){return json({error:'Query not allowed'},400)}
- try{const statement=env.DB.prepare(v.sql).bind(...v.args);const result=v.sql.startsWith('SELECT ')||v.sql.includes(' RETURNING ')?await statement.all():await statement.run();if(!result.success)return json({error:'Database unavailable'},503);return json({rows:result.results||[],changes:result.meta?.changes||0});}catch{return json({error:'Database unavailable'},503)}
+ try{const statement=(env.DB??env.FORECAST_DB).prepare(v.sql).bind(...v.args);const result=v.sql.startsWith('SELECT ')||v.sql.includes(' RETURNING ')?await statement.all():await statement.run();if(!result.success)return json({error:'Database unavailable'},503);return json({rows:result.results||[],changes:result.meta?.changes||0});}catch{return json({error:'Database unavailable'},503)}
 }
 async function proxy(req,env,url){
- if(typeof env.AGENTMARKET_INTERNAL_TOKEN!=='string'||env.AGENTMARKET_INTERNAL_TOKEN.length<32)return json({error:'Service not configured'},503);
- let base;try{base=new URL(env.RENDER_BACKEND_URL);if(base.protocol!=='https:'||!base.hostname.endsWith('.onrender.com')||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error()}catch{return json({error:'Backend not configured'},503)}
+ const token=serviceToken(env);if(!validToken(token))return json({error:'Service not configured'},503);
+ let base;try{base=new URL(env.RENDER_BACKEND_URL??"https://forecast-crime.onrender.com");if(base.protocol!=='https:'||!base.hostname.endsWith('.onrender.com')||base.username||base.password||base.port||base.pathname!=='/'||base.search||base.hash)throw Error()}catch{return json({error:'Backend not configured'},503)}
  const origin=req.headers.get('origin');if(origin&&origin!==url.origin)return json({error:'Origin not allowed'},403);
  if(!['GET','POST'].includes(req.method))return json({error:'Method not allowed'},405);
- const headers=new Headers();headers.set('x-agentmarket-service',env.AGENTMARKET_INTERNAL_TOKEN);
+ const headers=new Headers();headers.set('x-agentmarket-service',token);
  for(const name of ['authorization','content-type','accept','mcp-protocol-version']){const v=req.headers.get(name);if(v)headers.set(name,v)}
  let body;try{if(req.method==='POST')body=await readBody(req,16384)}catch{return json({error:'Body too large'},413)}
  const target=new URL(url.pathname+url.search,base);

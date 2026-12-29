@@ -36,3 +36,15 @@ test('same-origin proxy overrides incoming service header and preserves API auth
  assert.equal((await worker.fetch(new Request(base+'/api/feed',{headers:{origin:'https://evil.example'}}),env)).status,403);
  assert.equal(await (await worker.fetch(new Request(base+'/'),env)).text(),'unchanged UI');
 });
+
+test('legacy Worker uses existing token and verified Render origin',async t=>{
+ const {env,query}=setup();delete env.AGENTMARKET_INTERNAL_TOKEN;delete env.RENDER_BACKEND_URL;
+ env.FORECAST_STORAGE_TOKEN=token;env.FORECAST_DB=env.DB;delete env.DB;
+ const sql="SELECT value FROM app_metadata WHERE key='schema_version'";
+ assert.equal((await query(sql)).status,200);
+ assert.equal((await query(sql,[],'wrong')).status,403);
+ t.mock.method(globalThis,'fetch',async (url,opts)=>{assert.equal(url.href,'https://forecast-crime.onrender.com/api/feed');assert.equal(opts.headers.get('x-agentmarket-service'),token);return Response.json({items:[]})});
+ assert.equal((await worker.fetch(new Request(base+'/api/feed'),env)).status,200);
+ env.AGENTMARKET_INTERNAL_TOKEN='short';assert.equal((await query(sql)).status,403);
+ assert.equal((await worker.fetch(new Request(base+'/api/feed'),env)).status,503);
+});
