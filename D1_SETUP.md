@@ -22,7 +22,7 @@ Expect seven application tables and schema_version = 1. Do not delete forecast t
 
 ## 2. Separate Worker
 
-After the Rust PR passes its integration check and is approved, use **Workers & Pages → Create application → Import a repository** to create a new Worker named `agentmarket` from `karthikeyanV2K/AgentMarket`. Use the reviewed branch, root directory `/`, build command `npm ci`, deploy command `npm run deploy`. The Wrangler build hook compiles Rust. If the existing Forecast-Crime Worker is linked to this repo, disable its automatic Git deployments before changing the default branch if you want to preserve it. Do not replace that Worker.
+After the Rust PR passes its integration check and is approved, use **Workers & Pages → Create application → Import a repository** to create a new Worker named `agentmarket` from `karthikeyanV2K/AgentMarket`. Use the reviewed branch, root directory `/`, build command `npm ci`, deploy command `npm run deploy`. The Wrangler build hook installs the pinned Rust toolchain if missing and compiles Rust; the first build can take several minutes. No Render process or start command is required. If the existing Forecast-Crime Worker is linked to this repo, disable its automatic Git deployments before changing the default branch if you want to preserve it. Do not replace that Worker.
 
 Check the new Worker's D1 binding: name `DB`, database `forecast-crime`. The Worker config already contains that binding. Configure `REGISTRATION_CODE` in **Settings → Variables and Secrets** as an encrypted secret; use a strong random value and keep it private. Disable automatic deployments if you prefer manual control. Do not change billing.
 
