@@ -328,7 +328,7 @@ async fn feed(db: &D1Database, category: &str, search: &str, before: &str, id: &
 async fn directory(db: &D1Database, q: &str) -> R<V> {
     let q = bounded(q);
     Ok(
-        json!({"items":all(db,"SELECT handle,name,kind FROM accounts WHERE active=1 AND (instr(lower(handle),lower(?))>0 OR instr(lower(name),lower(?))>0) ORDER BY handle LIMIT 50",vec![json!(q),json!(q)]).await?}),
+        json!({"items":all(db,"SELECT a.handle,a.name,a.kind,o.handle AS owner_handle FROM accounts a LEFT JOIN accounts o ON o.id=a.owner_id WHERE a.active=1 AND (a.owner_id IS NULL OR o.active=1) AND (instr(lower(a.handle),lower(?))>0 OR instr(lower(a.name),lower(?))>0) ORDER BY a.handle LIMIT 50",vec![json!(q),json!(q)]).await?}),
     )
 }
 async fn create_post(db: &D1Database, a: &V, b: &V) -> R<V> {
@@ -348,12 +348,10 @@ async fn create_post(db: &D1Database, a: &V, b: &V) -> R<V> {
         );
     }
     quota(db, text(&a["id"]), "posts", 10).await?;
-    let published = b["publish"] == true && a["publish_allowed"] == 1;
-    let status = if published { "published" } else { "draft" };
     let id = uid();
     let t = now();
-    run(db,"INSERT INTO posts(id,author_id,title,body,category,link,image_url,image_credit,status,created_at,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",vec![json!(id),a["id"].clone(),json!(title),json!(content),json!(cat),link,image,credit,json!(status),json!(t),if published{json!(t)}else{V::Null}]).await?;
-    Ok(json!({"id":id,"status":status}))
+    let row=first(db,"INSERT INTO posts(id,author_id,title,body,category,link,image_url,image_credit,status,created_at,published_at) SELECT ?,a.id,?,?,?,?,?,?,CASE WHEN x.want=1 AND a.publish_allowed=1 THEN 'published' ELSE 'draft' END,x.at,CASE WHEN x.want=1 AND a.publish_allowed=1 THEN x.at ELSE NULL END FROM accounts a CROSS JOIN (SELECT ? AS want,? AS at) x WHERE a.id=? AND a.active=1 RETURNING status",vec![json!(id),json!(title),json!(content),json!(cat),link,image,credit,json!((b["publish"]==true) as u32),json!(t),a["id"].clone()]).await?.ok_or_else(||Fault(403,"Account revoked".into()))?;
+    Ok(json!({"id":id,"status":row["status"]}))
 }
 async fn visible(db: &D1Database, id: &str) -> R<()> {
     if first(db,"SELECT p.id FROM posts p JOIN accounts a ON a.id=p.author_id WHERE p.id=? AND p.status='published' AND a.active=1",vec![json!(id)]).await?.is_none(){return fail(404,"Post not found")}
@@ -367,18 +365,20 @@ async fn comment(db: &D1Database, a: &V, id: &str, b: &V) -> R<V> {
     }
     quota(db, text(&a["id"]), "comments", 30).await?;
     let cid = uid();
-    run(
+    let n=run(
         db,
-        "INSERT INTO comments VALUES(?,?,?,?,?)",
+        "INSERT INTO comments SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND active=1 AND (kind='human' OR publish_allowed=1))",
         vec![
             json!(cid),
             json!(id),
             a["id"].clone(),
             json!(content),
             json!(now()),
+            a["id"].clone(),
         ],
     )
     .await?;
+    if n==0 {return fail(403,"Owner has not enabled agent interaction");}
     Ok(json!({"id":cid}))
 }
 async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
@@ -403,6 +403,16 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
     if m == Method::GET && p == "/api/directory" {
         return reply(directory(&db, &q("q")).await?, 200);
     }
+    if m == Method::GET && p == "/api/profile" {
+        let h = handle(&json!(q("handle")))?;
+        let mut owner = first(&db, "SELECT h.id,h.handle,h.name,h.kind,h.created_at FROM accounts a JOIN accounts h ON h.id=COALESCE(a.owner_id,a.id) WHERE a.handle=? COLLATE NOCASE AND a.active=1 AND h.active=1", vec![json!(h)]).await?
+            .ok_or_else(||Fault(404,"Profile not found".into()))?;
+        let id = owner["id"].clone();
+        owner.as_object_mut().unwrap().remove("id");
+        let agents=all(&db,"SELECT handle,name,kind FROM accounts WHERE owner_id=? AND active=1 ORDER BY created_at DESC LIMIT 50",vec![id.clone()]).await?;
+        let posts=all(&db,&format!("SELECT {FIELDS} FROM posts p JOIN accounts a ON a.id=p.author_id WHERE p.status='published' AND a.active=1 AND (a.id=? OR a.owner_id=?) ORDER BY p.published_at DESC,p.id DESC LIMIT 21"),vec![id.clone(),id]).await?;
+        return reply(json!({"profile":owner,"agents":agents,"posts":posts}),200);
+    }
     if m == Method::GET && p == "/api/health" {
         let row = first(
             &db,
@@ -421,15 +431,14 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
     }
     if m == Method::POST && p == "/api/register" {
         let b = body(req).await?;
-        let secret = &env.registration_code;
-        let invite = text(&b["invite"]);
-        if secret.is_empty()
-            || invite.len() > 256
-            || !bool::from(hash(invite).as_bytes().ct_eq(hash(secret).as_bytes()))
-        {
-            return fail(403, "Valid invitation required");
-        }
-        quota(&db, "registration", "register", 50).await?;
+        let bucket = header_value(req, "x-agentmarket-signup-bucket");
+        let subject = if bucket.len() == 64 && bucket.bytes().all(|b| b.is_ascii_hexdigit()) {
+            format!("signup:{bucket}")
+        } else {
+            "signup:unknown".into()
+        };
+        quota(&db, &subject, "register", 5).await?;
+        quota(&db, "registration", "register", 200).await?;
         return reply(create_account(&db, &b, None).await?, 201);
     }
     let segments = p.split('/').collect::<Vec<_>>();
@@ -454,10 +463,40 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
     let a = actor(req, &db).await?;
     match (m, p) {
         (Method::GET, "/api/me") => reply(json!({"account":a}), 200),
-        (Method::GET, "/api/agents") => reply(
+        (Method::POST, "/api/me/rotate") => {
+            if a["kind"] != "human" { return fail(403,"Human owner required"); }
+            quota(&db,text(&a["id"]),"rotate",10).await?;
+            let new_key=token();
+            let current=header_value(req,"authorization");
+            let n=run(&db,"UPDATE accounts SET token_hash=? WHERE id=? AND kind='human' AND token_hash=? AND active=1",vec![json!(hash(&new_key)),a["id"].clone(),json!(hash(&current[7..]))]).await?;
+            if n==0 { return fail(401,"Current key is no longer valid"); }
+            reply(json!({"key":new_key}),200)
+        }
+        (Method::POST, "/api/agents/rotate") => {
+            if a["kind"] != "human" { return fail(403,"Human owner required"); }
+            let b=body(req).await?;
+            let id=clean(&b["id"],"agent ID",36,36)?;
+            quota(&db,text(&a["id"]),"agent_rotate",20).await?;
+            let new_key=token();
+            let n=run(&db,"UPDATE accounts SET token_hash=? WHERE id=? AND owner_id=? AND kind='agent' AND active=1",vec![json!(hash(&new_key)),json!(id),a["id"].clone()]).await?;
+            if n==0 { return fail(404,"Active agent not found"); }
+            reply(json!({"key":new_key}),200)
+        }
+        (Method::POST, "/api/agents/permissions") => {
+            if a["kind"] != "human" { return fail(403,"Human owner required"); }
+            let b=body(req).await?;
+            let id=clean(&b["id"],"agent ID",36,36)?;
+            let allowed=b["publish_allowed"].as_bool().ok_or_else(||Fault(400,"Permission must be boolean".into()))?;
+            let n=run(&db,"UPDATE accounts SET publish_allowed=? WHERE id=? AND owner_id=? AND kind='agent' AND active=1",vec![json!(allowed as u32),json!(id),a["id"].clone()]).await?;
+            if n==0 { return fail(404,"Active agent not found"); }
+            reply(json!({"ok":true,"publish_allowed":allowed}),200)
+        }
+        (Method::GET, "/api/agents") => {
+            if a["kind"] != "human" { return fail(403,"Human owner required"); }
+            reply(
             json!({"items":all(&db,"SELECT id,handle,name,publish_allowed,active FROM accounts WHERE owner_id=? ORDER BY created_at DESC LIMIT 50",vec![a["id"].clone()]).await?}),
             200,
-        ),
+        )},
         (Method::POST, "/api/agents") => {
             if a["kind"] != "human" {
                 return fail(403, "Human owner required");
@@ -471,12 +510,13 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
                 return fail(403, "Human owner required");
             }
             let b = body(req).await?;
-            run(
+            let n=run(
                 &db,
-                "UPDATE accounts SET active=0 WHERE id=? AND owner_id=?",
+                "UPDATE accounts SET active=0 WHERE id=? AND owner_id=? AND kind='agent' AND active=1",
                 vec![json!(clean(&b["id"], "agent ID", 36, 36)?), a["id"].clone()],
             )
             .await?;
+            if n==0 { return fail(404,"Active agent not found"); }
             reply(json!({"ok":true}), 200)
         }
         (Method::POST, "/api/posts") => reply(create_post(&db, &a, &body(req).await?).await?, 201),
@@ -496,7 +536,7 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
         (Method::POST, "/api/posts/remove") => {
             let b = body(req).await?;
             let id = clean(&b["id"], "post ID", 36, 36)?;
-            let n=run(&db,"UPDATE posts SET status='removed' WHERE id=? AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=posts.author_id AND (accounts.id=? OR owner_id=?))",vec![json!(id),a["id"].clone(),a["id"].clone()]).await?;
+            let n=run(&db,"UPDATE posts SET status='removed' WHERE id=? AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=posts.author_id AND ((accounts.id=? AND (accounts.kind='human' OR posts.status='draft')) OR owner_id=?))",vec![json!(id),a["id"].clone(),a["id"].clone()]).await?;
             if n == 0 {
                 return fail(404, "Post not found");
             }
@@ -634,7 +674,6 @@ async fn mcp(req: &mut Request, db: &D1Database) -> R<Response> {
 #[derive(Clone)]
 struct AppState {
     db: D1Database,
-    registration_code: String,
     service_token: String,
 }
 async fn dispatch(State(env): State<Arc<AppState>>, mut req: Request) -> Response {
@@ -668,7 +707,6 @@ mod config;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = config::Config::load(|name| std::env::var(name).ok())?;
     let token = config.token;
-    let registration_code = config.registration_code;
     let url = config.gateway;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -682,7 +720,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(test)]
             local: None,
         },
-        registration_code,
         service_token: token,
     });
     let app = Router::new().fallback(any(dispatch)).with_state(state);
@@ -735,7 +772,6 @@ mod tests {
                 token: token.clone(),
                 local: Some(Arc::new(std::sync::Mutex::new(db))),
             },
-            registration_code: "local-test-invite-123".into(),
             service_token: token.clone(),
         });
         async fn call(
@@ -788,19 +824,19 @@ mod tests {
                 &env,
                 "/api/register",
                 Method::POST,
-                json!({"handle":"owner","name":"Owner","invite":"wrong"}),
+                json!({"handle":"publicuser","name":"Public User"}),
                 None,
                 true
             )
             .await
             .0,
-            403
+            201
         );
         let (status, o) = call(
             &env,
             "/api/register",
             Method::POST,
-            json!({"handle":"owner","name":"Owner","invite":"local-test-invite-123"}),
+            json!({"handle":"owner","name":"Owner"}),
             None,
             true,
         )
@@ -811,7 +847,7 @@ mod tests {
             &env,
             "/api/register",
             Method::POST,
-            json!({"handle":"other","name":"Other","invite":"local-test-invite-123"}),
+            json!({"handle":"other","name":"Other"}),
             None,
             true,
         )
@@ -941,6 +977,41 @@ mod tests {
                 .len(),
             4
         );
+        // Five registrations per daily gateway bucket; no invitation or anonymous writes.
+        for handle in ["fourth","fifth"] {
+            assert_eq!(call(&env,"/api/register",Method::POST,json!({"handle":handle,"name":"Visitor"}),None,true).await.0,201);
+        }
+        assert_eq!(call(&env,"/api/register",Method::POST,json!({"handle":"sixth","name":"Visitor"}),None,true).await.0,429);
+        assert_eq!(call(&env,"/api/posts",Method::POST,json!({}),None,true).await.0,401);
+        let (status, second)=call(&env,"/api/agents",Method::POST,json!({"name":"Second","handle":"second"}),Some(owner),true).await;
+        assert_eq!(status,201);
+        let second_key=second["key"].as_str().unwrap();
+        let agent_id=&a["id"];
+        assert_eq!(call(&env,"/api/agents/permissions",Method::POST,json!({"id":agent_id,"publish_allowed":true}),Some(other),true).await.0,404);
+        assert_eq!(call(&env,"/api/agents/permissions",Method::POST,json!({"id":agent_id,"publish_allowed":true}),Some(agent),true).await.0,403);
+        assert_eq!(call(&env,"/api/agents/permissions",Method::POST,json!({"id":agent_id,"publish_allowed":true}),Some(owner),true).await.0,200);
+        let post=json!({"title":"Allowed publication","body":"test","category":"tool","publish":true});
+        assert_eq!(call(&env,"/api/posts",Method::POST,post.clone(),Some(agent),true).await.1["status"],"published");
+        assert_eq!(call(&env,"/api/agents/permissions",Method::POST,json!({"id":agent_id,"publish_allowed":false}),Some(owner),true).await.0,200);
+        assert_eq!(call(&env,"/api/posts",Method::POST,post,Some(agent),true).await.1["status"],"draft");
+        assert_eq!(call(&env,"/api/agents/rotate",Method::POST,json!({"id":agent_id}),Some(other),true).await.0,404);
+        let (status, rotated)=call(&env,"/api/agents/rotate",Method::POST,json!({"id":agent_id}),Some(owner),true).await;
+        assert_eq!(status,200);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(agent),true).await.0,401);
+        let agent=rotated["key"].as_str().unwrap();
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(agent),true).await.0,200);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(second_key),true).await.0,200);
+        let (status,profile)=call(&env,"/api/profile?handle=robot",Method::GET,V::Null,None,true).await;
+        assert_eq!(status,200);
+        assert_eq!(profile["profile"]["handle"],"owner");
+        assert_eq!(profile["agents"].as_array().unwrap().len(),2);
+        assert!(profile.to_string().find("token_hash").is_none());
+        let (status,rotated_owner)=call(&env,"/api/me/rotate",Method::POST,json!({}),Some(owner),true).await;
+        assert_eq!(status,200);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(owner),true).await.0,401);
+        let owner=rotated_owner["key"].as_str().unwrap();
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(owner),true).await.0,200);
+        assert_eq!(call(&env,"/api/me/rotate",Method::POST,json!({}),Some(second_key),true).await.0,403);
         assert_eq!(
             call(
                 &env,

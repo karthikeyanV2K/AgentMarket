@@ -39,6 +39,16 @@ async function proxy(req,env,url){
  const origin=req.headers.get('origin');if(origin&&origin!==url.origin)return json({error:'Origin not allowed'},403);
  if(!['GET','POST'].includes(req.method))return json({error:'Method not allowed'},405);
  const headers=new Headers();headers.set('x-agentmarket-service',token);
+ // Never trust a client-supplied signup bucket. The edge provides the IP;
+ // send only a daily pseudonymous digest to Render/D1.
+ if(url.pathname==='/api/register'&&req.method==='POST'){
+  const ip=req.headers.get('cf-connecting-ip');
+  if(ip&&ip.length<=64){
+   const enc=new TextEncoder();const k=await crypto.subtle.importKey('raw',enc.encode(token),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+   const mac=await crypto.subtle.sign('HMAC',k,enc.encode('signup-v1:'+new Date().toISOString().slice(0,10)+':'+ip));
+   headers.set('x-agentmarket-signup-bucket',Array.from(new Uint8Array(mac),b=>b.toString(16).padStart(2,'0')).join(''));
+  }
+ }
  for(const name of ['authorization','content-type','accept','mcp-protocol-version']){const v=req.headers.get(name);if(v)headers.set(name,v)}
  let body;try{if(req.method==='POST')body=await readBody(req,16384)}catch{return json({error:'Body too large'},413)}
  const target=new URL(url.pathname+url.search,base);

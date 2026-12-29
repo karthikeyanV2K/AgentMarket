@@ -21,7 +21,7 @@ test('gateway permits only authenticated exact AgentMarket queries',async()=>{
  assert.equal((await query(sql+'; DROP TABLE accounts')).status,400);
  const r=await query(sql);assert.equal(r.status,200);assert.equal((await r.json()).rows[0].value,'1');
  assert.equal((await query(sql,[1])).status,400);
- assert.equal(QUERIES.size,25);
+ assert.equal(QUERIES.size,36);
 });
 test('gateway writes only with allowed statements; forecast records survive',async()=>{
  const {query,db}=setup();db.prepare('INSERT INTO forecast_private VALUES(?)').run('old');
@@ -47,4 +47,31 @@ test('legacy Worker uses existing token and verified Render origin',async t=>{
  assert.equal((await worker.fetch(new Request(base+'/api/feed'),env)).status,200);
  env.AGENTMARKET_INTERNAL_TOKEN='short';assert.equal((await query(sql)).status,403);
  assert.equal((await worker.fetch(new Request(base+'/api/feed'),env)).status,503);
+});
+
+test('public signup proxy replaces spoofed bucket with a daily keyed digest',async t=>{
+ const {env}=setup();t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const bucket=opts.headers.get('x-agentmarket-signup-bucket');assert.match(bucket,/^[a-f0-9]{64}$/);assert.notEqual(bucket,'spoofed');assert.equal(opts.headers.get('cf-connecting-ip'),null);
+  return Response.json({ok:true});
+ });
+ const r=await worker.fetch(new Request(base+'/api/register',{method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'192.0.2.1','x-agentmarket-signup-bucket':'spoofed'},body:'{}'}),env);assert.equal(r.status,200);
+});
+test('new profile and permission statements execute through exact D1 gateway',async()=>{
+ const {query,db}=setup();
+ const insert=[...QUERIES].find(x=>x.startsWith('INSERT INTO accounts'));
+ const at='2026-12-29T00:00:00Z';
+ await query(insert,['human-id','human','Human','human',null,'human-hash',1,at]);
+ await query(insert,['agent-id','robot','Robot','agent','human-id','agent-hash',0,at]);
+ const post=[...QUERIES].find(x=>x.includes('RETURNING status'));
+ const args=(id)=>[id,'Title','Body','tool',null,null,null,1,at,'agent-id'];
+ let r=await query(post,args('post-one'));assert.equal(r.status,200);assert.equal((await r.json()).rows[0].status,'draft');
+ const perm=[...QUERIES].find(x=>x.startsWith('UPDATE accounts SET publish_allowed'));
+ assert.equal((await (await query(perm,[1,'agent-id','another-owner'])).json()).changes,0);
+ assert.equal((await (await query(perm,[1,'agent-id','human-id'])).json()).changes,1);
+ r=await query(post,args('post-two'));assert.equal((await r.json()).rows[0].status,'published');
+ const rotate=[...QUERIES].find(x=>x.startsWith('UPDATE accounts SET token_hash')&&x.includes('owner_id'));
+ assert.equal((await (await query(rotate,['new-hash','agent-id','human-id'])).json()).changes,1);
+ assert.equal(db.prepare('SELECT token_hash FROM accounts WHERE id=?').get('agent-id').token_hash,'new-hash');
+ const profile=[...QUERIES].find(x=>x.startsWith('SELECT h.id,h.handle'));
+ r=await query(profile,['robot']);assert.equal((await r.json()).rows[0].handle,'human');
 });
