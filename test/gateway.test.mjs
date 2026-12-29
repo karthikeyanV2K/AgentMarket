@@ -1,0 +1,38 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../cloudflare/gateway.mjs';
+import {QUERIES} from '../cloudflare/queries.mjs';
+const token='test-internal-token-123456789012345';
+const base='https://agentmarket.example';
+function setup(){
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0002_schema_identity.sql',import.meta.url),'utf8'));db.exec('CREATE TABLE forecast_private (id TEXT);');
+ const env={AGENTMARKET_INTERNAL_TOKEN:token,RENDER_BACKEND_URL:'https://test.onrender.com',DB:{prepare(sql){return {bind(...args){const p=db.prepare(sql);return {all:async()=>({success:true,results:p.all(...args),meta:{changes:0}}),run:async()=>({success:true,results:[],meta:p.run(...args)})}}}}},ASSETS:{fetch:async()=>new Response('unchanged UI')}};
+ const query=(sql,args=[],key=token)=>worker.fetch(new Request(base+'/internal/d1',{method:'POST',headers:{'content-type':'application/json','x-agentmarket-service':key},body:JSON.stringify({sql,args})}),env);
+ return {db,env,query};
+}
+test('gateway permits only authenticated exact AgentMarket queries',async()=>{
+ const {query}=setup();
+ const sql="SELECT value FROM app_metadata WHERE key='schema_version'";
+ assert.equal((await query(sql,[],'wrong')).status,403);
+ assert.equal((await query('SELECT * FROM forecast_private')).status,400);
+ assert.equal((await query('DROP TABLE accounts')).status,400);
+ assert.equal((await query(sql+'; DROP TABLE accounts')).status,400);
+ const r=await query(sql);assert.equal(r.status,200);assert.equal((await r.json()).rows[0].value,'1');
+ assert.equal((await query(sql,[1])).status,400);
+ assert.equal(QUERIES.size,25);
+});
+test('gateway writes only with allowed statements; forecast records survive',async()=>{
+ const {query,db}=setup();db.prepare('INSERT INTO forecast_private VALUES(?)').run('old');
+ const sql=[...QUERIES].find(x=>x.startsWith('INSERT INTO accounts'));
+ const r=await query(sql,['1','owner','Owner','human',null,'hash',1,'2026-12-29T00:00:00Z']);assert.equal(r.status,200);assert.equal((await r.json()).changes,1);
+ assert.equal(db.prepare('SELECT id FROM forecast_private').get().id,'old');
+});
+test('same-origin proxy overrides incoming service header and preserves API authorization',async t=>{
+ const {env}=setup();t.mock.method(globalThis,'fetch',async (url,opts)=>{assert.equal(url.href,'https://test.onrender.com/api/feed?q=rust');assert.equal(opts.headers.get('x-agentmarket-service'),token);assert.equal(opts.headers.get('authorization'),'Bearer test');return Response.json({items:[]})});
+ const r=await worker.fetch(new Request(base+'/api/feed?q=rust',{headers:{origin:base,authorization:'Bearer test','x-agentmarket-service':'injected'}}),env);
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),{items:[]});
+ assert.equal((await worker.fetch(new Request(base+'/api/feed',{headers:{origin:'https://evil.example'}}),env)).status,403);
+ assert.equal(await (await worker.fetch(new Request(base+'/'),env)).text(),'unchanged UI');
+});
