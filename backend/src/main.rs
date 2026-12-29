@@ -663,25 +663,13 @@ async fn dispatch(State(env): State<Arc<AppState>>, mut req: Request) -> Respons
         Err(Fault(status, msg)) => reply(json!({"error":msg}), status).unwrap(),
     }
 }
+mod config;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let token = std::env::var("AGENTMARKET_INTERNAL_TOKEN")?;
-    let registration_code = std::env::var("REGISTRATION_CODE")?;
-    if token.len() < 32 || registration_code.len() < 16 {
-        return Err(
-            "Configure strong AGENTMARKET_INTERNAL_TOKEN and REGISTRATION_CODE secrets".into(),
-        );
-    }
-    let url = Url::parse(&std::env::var("D1_GATEWAY_URL")?)?;
-    if url.scheme() != "https"
-        || url.path() != "/internal/d1"
-        || url.username() != ""
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("D1_GATEWAY_URL must be an HTTPS /internal/d1 URL".into());
-    }
+    let config = config::Config::load(|name| std::env::var(name).ok())?;
+    let token = config.token;
+    let registration_code = config.registration_code;
+    let url = config.gateway;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
