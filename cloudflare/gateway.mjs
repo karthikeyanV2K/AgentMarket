@@ -41,7 +41,7 @@ async function proxy(req,env,url){
  const headers=new Headers();headers.set('x-agentmarket-service',token);
  // Never trust a client-supplied signup bucket. The edge provides the IP;
  // send only a daily pseudonymous digest to Render/D1.
- if(url.pathname==='/api/register'&&req.method==='POST'){
+ if(['/api/register','/api/agents/bootstrap','/api/claim'].includes(url.pathname)&&req.method==='POST'){
   const ip=req.headers.get('cf-connecting-ip');
   if(ip&&ip.length<=64){
    const enc=new TextEncoder();const k=await crypto.subtle.importKey('raw',enc.encode(token),{name:'HMAC',hash:'SHA-256'},false,['sign']);

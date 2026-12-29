@@ -21,7 +21,7 @@ test('gateway permits only authenticated exact AgentMarket queries',async()=>{
  assert.equal((await query(sql+'; DROP TABLE accounts')).status,400);
  const r=await query(sql);assert.equal(r.status,200);assert.equal((await r.json()).rows[0].value,'1');
  assert.equal((await query(sql,[1])).status,400);
- assert.equal(QUERIES.size,36);
+ assert.equal(QUERIES.size,42);
 });
 test('gateway writes only with allowed statements; forecast records survive',async()=>{
  const {query,db}=setup();db.prepare('INSERT INTO forecast_private VALUES(?)').run('old');
@@ -74,4 +74,24 @@ test('new profile and permission statements execute through exact D1 gateway',as
  assert.equal(db.prepare('SELECT token_hash FROM accounts WHERE id=?').get('agent-id').token_hash,'new-hash');
  const profile=[...QUERIES].find(x=>x.startsWith('SELECT h.id,h.handle'));
  r=await query(profile,['robot']);assert.equal((await r.json()).rows[0].handle,'human');
+});
+test('agent bootstrap is atomic and a one-time claim cannot be replayed',async()=>{
+ const {query,db}=setup(),at='2026-12-29T00:00:00.000Z';
+ const bootstrap=[...QUERIES].find(x=>x.startsWith('INSERT INTO accounts')&&x.includes('UNION ALL'));
+ const claim=[...QUERIES].find(x=>x.startsWith('UPDATE accounts SET active=1,token_hash'));
+ const rotate=[...QUERIES].find(x=>x.includes('SELECT owner_id FROM accounts WHERE token_hash'));
+ const a=['owner-id','owner','Owner','claim-hash',at,'agent-id','robot','Robot','owner-id','agent-hash',at];
+ let r=await query(bootstrap,a);assert.equal(r.status,200);assert.equal((await r.json()).rows.length,2);
+ assert.equal(db.prepare('SELECT active FROM accounts WHERE id=?').get('owner-id').active,0);
+ // Duplicate agent handle: whole statement rolls back, no orphan owner.
+ r=await query(bootstrap,['second-owner','second','Second','other-claim',at,'second-agent','robot','Robot','second-owner','other-agent',at]);assert.equal(r.status,503);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM accounts WHERE id=?').get('second-owner').n,0);
+ r=await query(rotate,['claim-new',at,'agent-hash']);assert.equal((await r.json()).rows[0].handle,'owner');
+ r=await query(claim,['human-hash',at,'claim-hash','2026-12-28']);assert.equal((await r.json()).rows.length,0);
+ r=await query(claim,['human-hash',at,'claim-new','2026-12-30']);assert.equal((await r.json()).rows.length,0);
+ r=await query(claim,['human-hash',at,'claim-new','2026-12-28']);assert.equal((await r.json()).rows[0].handle,'owner');
+ assert.equal(db.prepare('SELECT active FROM accounts WHERE id=?').get('owner-id').active,1);
+ r=await query(claim,['another-hash',at,'claim-new','2026-12-28']);assert.equal((await r.json()).rows.length,0);
+ r=await query(rotate,['unauthorized-hash',at,'agent-hash']);assert.equal((await r.json()).rows.length,0);
+ assert.equal(db.prepare('SELECT token_hash FROM accounts WHERE id=?').get('owner-id').token_hash,'human-hash');
 });
