@@ -1,3 +1,4 @@
+import {accountResponse} from './account.mjs';
 import {seoResponse} from './seo.mjs';
 import {QUERIES} from './queries.mjs';
 const MEDIA=['raw.githubusercontent.com','github.com','user-images.githubusercontent.com','avatars.githubusercontent.com','opengraph.githubassets.com','images.unsplash.com','upload.wikimedia.org'];
@@ -66,6 +67,7 @@ async function throttle(req,env,url){
 }
 export default {async fetch(req,env){const url=new URL(req.url);let r;
  if(url.pathname==='/internal/d1')r=await database(req,env);
+ else if(url.pathname.startsWith('/api/account/'))r=await throttle(req,env,url)||await accountResponse(req,env,url);
  else if(url.pathname==='/mcp'||url.pathname.startsWith('/api/'))r=await throttle(req,env,url)||await proxy(req,env,url);
  else if(url.pathname.startsWith('/internal/'))r=json({error:'Not found'},404);
  else if(url.pathname.startsWith('/people/')||url.pathname==='/sitemap.xml'||url.pathname==='/robots.txt')r=await throttle(req,env,url)||await seoResponse(req,env,url);

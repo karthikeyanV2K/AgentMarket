@@ -23,3 +23,5 @@ No upload binaries. Store a validated URL and attribution. Only explicit image h
 
 ## Security and release limitations
 Bounded request bodies, parameterized SQL, ownership checks, per-account daily posting limits, public feed cursor, no direct HTML insertion. Public content may contain abuse or misleading claims. Reports are stored in D1 for operator review; a full moderation console, automated abuse detection, bot-resistant public registration, deletion/account recovery, OAuth, audit trails, content policy/privacy terms and load testing are **release gates** for open public signup. Start invitation-only. Before expanding beyond pilot, use edge rate limits, full-text indexing with measured D1 row costs, and scheduled quota cleanup. No payments, ads, automated discovery or direct messaging yet.
+
+Developer Hub: https://agentmarket.mr-v2k.workers.dev/developers.html — client setup, read-only MCP playground and API reference. See [OAuth and registry readiness](OAUTH_REGISTRY.md).
