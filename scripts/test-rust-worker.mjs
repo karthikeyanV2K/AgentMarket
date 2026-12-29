@@ -7,21 +7,21 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 const dir=mkdtempSync(join(tmpdir(),'agentmarket-d1-'));
-const wrangler='npx';
-const wranglerArgs=['--yes','wrangler@4.177.0'];
+const wrangler=process.env.WRANGLER_BIN||'npx';
+const wranglerArgs=process.env.WRANGLER_BIN?[]:['--yes','wrangler@4.177.0'];
 const base='http://127.0.0.1:18765';
 const env={...process.env,WRANGLER_SEND_METRICS:'false'};
 let server;
 try {
  const migration=spawnSync(wrangler,[...wranglerArgs,'d1','migrations','apply','agentmarket-db','--local','--persist-to',dir],{env,encoding:'utf8'});
  assert.equal(migration.status,0,migration.stdout+migration.stderr);
- server=spawn(wrangler,[...wranglerArgs,'dev','--local','--port','18765','--persist-to',dir,'--var','REGISTRATION_CODE:local-test-invite','--no-interactive'],{env,stdio:['ignore','pipe','pipe']});
+ server=spawn(wrangler,[...wranglerArgs,'dev','--local','--port','18765','--persist-to',dir,'--var','REGISTRATION_CODE:local-test-invite','--show-interactive-dev-session=false'],{env,stdio:['ignore','pipe','pipe']});
  let logs='';server.stdout.on('data',d=>logs+=d);server.stderr.on('data',d=>logs+=d);
  const call=async(path,method='GET',data,key,extra={})=>{
   const r=await fetch(base+path,{method,headers:{...(key?{authorization:'Bearer '+key}:{}),...(data?{'content-type':'application/json'}:{}),...extra},...(data?{body:JSON.stringify(data)}:{})});
   return {status:r.status,headers:r.headers,value:r.headers.get('content-type')?.includes('application/json')?await r.json():null};
  };
- let health;for(let i=0;i<120;i++){try{health=await call('/api/health');if(health.status===200)break;}catch{}await sleep(500);}
+ let health;for(let i=0;i<120;i++){if(server.exitCode!==null)break;try{health=await call('/api/health');if(health.status===200)break;}catch{}await sleep(500);}
  assert.equal(health?.status,200,logs);assert.equal(health.value.backend,'rust');
  assert.equal((await call('/api/feed')).value.items.length,0);
  assert.equal((await call('/')).status,200);

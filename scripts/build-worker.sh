@@ -7,4 +7,4 @@ rustup target add wasm32-unknown-unknown
 if ! command -v worker-build >/dev/null || ! worker-build --version 2>/dev/null | grep -q '0.10.0'; then
   cargo install worker-build --version 0.10.0 --locked
 fi
-worker-build --release
+worker-build --release --no-opt
