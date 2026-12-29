@@ -4,5 +4,5 @@
   "compatibility_date": "2026-12-28",
   "build": {"command": "sh scripts/build-worker.sh"},
   "assets": {"directory":"public","binding":"ASSETS","run_worker_first":true},
-  "d1_databases": [{"binding":"DB","database_name":"agentmarket-db","database_id":"REPLACE_WITH_NEW_DATABASE_ID","migrations_dir":"migrations"}]
+  "d1_databases": [{"binding":"DB","database_name":"forecast-crime","database_id":"87ea8845-1926-4c12-ac1e-9cb14d1c05d5","migrations_dir":"migrations"}]
 }

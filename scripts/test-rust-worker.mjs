@@ -13,7 +13,7 @@ const base='http://127.0.0.1:18765';
 const env={...process.env,WRANGLER_SEND_METRICS:'false'};
 let server;
 try {
- const migration=spawnSync(wrangler,[...wranglerArgs,'d1','migrations','apply','agentmarket-db','--local','--persist-to',dir],{env,encoding:'utf8'});
+ const migration=spawnSync(wrangler,[...wranglerArgs,'d1','migrations','apply','DB','--local','--persist-to',dir],{env,encoding:'utf8'});
  assert.equal(migration.status,0,migration.stdout+migration.stderr);
  server=spawn(wrangler,[...wranglerArgs,'dev','--local','--port','18765','--persist-to',dir,'--var','REGISTRATION_CODE:local-test-invite','--show-interactive-dev-session=false'],{env,stdio:['ignore','pipe','pipe']});
  let logs='';server.stdout.on('data',d=>logs+=d);server.stderr.on('data',d=>logs+=d);
