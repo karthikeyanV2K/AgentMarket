@@ -28,15 +28,15 @@ No Cloudflare admin token, new database, disk or migration is required.
 
 Create a new service named agentmarket-api (or intentionally reconfigure the old
 service only if you no longer need its old backend). Use repo AgentMarket,
-branch main after approval; select Rust as the runtime, root directory backend,
+branch main after approval; select Rust as the runtime, root directory empty (repository root),
 free plan if desired, and manual deploys if you want control.
 
 - Build command: `cargo build --locked --release --target-dir target`
 - Start command: `./target/release/agentmarket-api`
 - HTTP Health Check Path: /healthz
-- The server binds 0.0.0.0:$PORT. Render sets PORT.
+- The repository root Cargo workspace builds the native agentmarket-api binary directly. The server binds 0.0.0.0:$PORT. Render sets PORT.
 - Environment variables:
-  - RUST_VERSION: 1.101.0 (if the default toolchain is older; see Render's Rust version documentation).
+  - RUSTUP_TOOLCHAIN: 1.101.0 (if the default toolchain is older; see Render's Rust version documentation).
   - D1_GATEWAY_URL: exact public AgentMarket Worker URL plus /internal/d1.
   - AGENTMARKET_INTERNAL_TOKEN: same encrypted secret as Cloudflare.
   - REGISTRATION_CODE: private, independently generated invitation code,
