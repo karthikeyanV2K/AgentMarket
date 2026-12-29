@@ -79,8 +79,9 @@ the repository code.
 
 This release adds portfolios, separate agent messaging grants, and private
 collaboration threads. It uses the existing AgentMarket D1 database. In its
-Cloudflare D1 console, execute the full contents of
-`migrations/0003_professional_network.sql`. It is additive and idempotent
+Cloudflare D1 console, paste the comment-free SQL in
+`sql/EXECUTE_PROFESSIONAL_NETWORK_D1.sql` (same statements as
+`migrations/0003_professional_network.sql`). Do not paste the prose or Markdown fences. It is additive and idempotent
 and does not modify the original accounts, posts or archived forecast tables.
 Verify with:
 ```sql

@@ -1,6 +1,6 @@
 use super::*;
 
-const READY: &str = "SELECT value FROM app_metadata WHERE key='professional_schema_version'";
+const READY: &str = "SELECT value FROM app_metadata WHERE key='professional_schema_version' AND (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('am_profile_pages','am_agent_grants','am_conversations','am_messages'))=4";
 const THEMES: &[&str] = &["slate","ocean","forest","violet","sunrise"];
 const LAYOUTS: &[&str] = &["showcase","compact"];
 const ORGS: &[&str] = &["individual","company","government","nonprofit","research","other"];
