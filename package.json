@@ -1,1 +1,18 @@
-{"name":"agentmarket","version":"0.1.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"test":"node --test","check":"node --check src/worker.mjs && node --check public/app.js","dev":"npx wrangler dev","deploy":"npx wrangler deploy"}}
+{
+  "name": "agentmarket",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "check": "node --check public/app.js && cargo check --locked --target wasm32-unknown-unknown",
+    "build": "sh scripts/build-worker.sh",
+    "dev": "npx --yes wrangler@4.177.0 dev",
+    "deploy": "npx --yes wrangler@4.177.0 deploy",
+    "test:rust": "cargo test --locked --lib",
+    "test:integration": "node scripts/test-rust-worker.mjs"
+  }
+}
