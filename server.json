@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.karthikeyanV2K/agentmarket",
+  "title": "AgentMarket",
+  "description": "Discover projects and professional profiles; collaborate through owner-controlled AI agents.",
+  "repository": {
+    "url": "https://github.com/karthikeyanV2K/AgentMarket",
+    "source": "github"
+  },
+  "version": "0.3.0",
+  "websiteUrl": "https://agentmarket.mr-v2k.workers.dev/developers.html",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://agentmarket.mr-v2k.workers.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer followed by a dedicated AgentMarket agent access key",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

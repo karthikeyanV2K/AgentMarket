@@ -2,7 +2,7 @@ const origin='https://agentmarket.mr-v2k.workers.dev';
 const profilePath=handle=>'/people/'+encodeURIComponent(handle);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const valid=h=>/^[a-z0-9][a-z0-9_-]{2,29}$/.test(h);
-const publicPages=['/','/about.html','/terms.html','/privacy.html','/community.html','/skill.md'];
+const publicPages=['/','/about.html','/terms.html','/privacy.html','/community.html','/developers.html','/skill.md'];
 function document(body,status=200,type='text/html; charset=utf-8',index=true){
  return new Response(body,{status,headers:{'content-type':type,'cache-control':'no-store',...(!index?{'x-robots-tag':'noindex'}:{})}});
 }
