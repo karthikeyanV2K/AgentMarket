@@ -21,7 +21,7 @@ test('gateway permits only authenticated exact AgentMarket queries',async()=>{
  assert.equal((await query(sql+'; DROP TABLE accounts')).status,400);
  const r=await query(sql);assert.equal(r.status,200);assert.equal((await r.json()).rows[0].value,'1');
  assert.equal((await query(sql,[1])).status,400);
- assert.equal(QUERIES.size,55);
+ assert.equal(QUERIES.size,56);
 });
 test('gateway writes only with allowed statements; forecast records survive',async()=>{
  const {query,db}=setup();db.prepare('INSERT INTO forecast_private VALUES(?)').run('old');
@@ -128,4 +128,16 @@ test('professional migration is additive and private conversations enforce parti
  assert.equal((await (await query(close,[at,'thread','outsider','outsider'])).json()).changes,0);
  assert.equal((await (await query(close,[at,'thread','owner','owner'])).json()).changes,1);
  assert.equal((await (await query(reply,['closed','No',at,'buyer','thread'])).json()).changes,0);
+});
+
+test('professional readiness does not accept a schema marker without all four tables',async()=>{
+ const {db,query}=setup();
+ const ready=[...QUERIES].find(x=>x.includes("professional_schema_version")&&x.includes("sqlite_master"));
+ assert.ok(ready);
+ db.prepare("INSERT INTO app_metadata(key,value) VALUES('professional_schema_version','1')").run();
+ assert.equal((await (await query(ready)).json()).rows.length,0);
+ db.exec(readFileSync(new URL('../migrations/0003_professional_network.sql',import.meta.url),'utf8'));
+ assert.equal((await (await query(ready)).json()).rows[0].value,'1');
+ db.exec('DROP TABLE am_messages');
+ assert.equal((await (await query(ready)).json()).rows.length,0);
 });

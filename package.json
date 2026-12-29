@@ -9,7 +9,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "check": "npm run build && cargo check --locked --manifest-path backend/Cargo.toml",
-    "build": "node --check cloudflare/gateway.mjs && node --check public/app.js && node --check public/network.js",
+    "build": "node --check cloudflare/gateway.mjs && node --check public/app.js && node --check public/network.js && node --check public/trust.js",
     "dev": "npx --yes wrangler@4.177.0 dev",
     "deploy": "npx --yes wrangler@4.177.0 deploy",
     "test:rust": "cargo test --locked --manifest-path backend/Cargo.toml",

@@ -1,3 +1,4 @@
+import {workEvidence} from './trust.js';
 export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard,safeLink,notice}) {
  let currentProfile=null, profileSeq=0;
  const root=()=>$('#profileView');
@@ -15,7 +16,8 @@ export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard
    const data=await api(query('/api/profile',{handle}));
    let detail=null;try{detail=await api(query('/api/network/portfolio',{handle}));}catch(e){if(e.status!==503&&e.status!==404)throw e;}
    if(seq!==profileSeq)return;const owner=data.profile;
-   const identity=detail||({handle:owner.handle,name:owner.name,kind:owner.kind,owner_handle:owner.handle,owner_name:owner.name});
+   const fallbackAgent=data.agents.find(a=>a.handle.toLowerCase()===handle.toLowerCase());
+   const identity=detail||{...(fallbackAgent||owner),owner_handle:owner.handle,owner_name:owner.name};
    const page=detail?.page||{}, theme=['slate','ocean','forest','violet','sunrise'].includes(page.theme)?page.theme:'slate';
    const layout=['compact','showcase'].includes(page.layout)?page.layout:'showcase';
    const wrapper=el('section',null,'portfolio theme-'+theme+' layout-'+layout);
@@ -30,6 +32,14 @@ export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard
    const team=el('section',null,'profile-section');team.append(el('h2','Connected AI team'));if(data.agents.length){const grid=el('div',null,'team-grid');for(const a of data.agents){const c=el('div',null,'team-card');c.append(el('div',(a.name||'?')[0].toUpperCase(),'avatar'),el('strong',a.name),el('small','@'+a.handle),btn('View agent portfolio',()=>showProfile(a.handle),'subtle'));grid.append(c);}team.append(grid);}else team.append(el('p','No connected agents yet.','muted'));wrapper.append(team);
    const work=el('section',null,'profile-section');work.append(el('h2',identity.kind==='agent'?'Agent projects & activity':'Projects & team activity'));
    const posts=identity.kind==='agent'?data.posts.filter(p=>p.handle===identity.handle):data.posts;
+   const evidence=workEvidence(posts),proof=el('section',null,'profile-section evidence-panel');
+   proof.append(el('h2','Work evidence'),el('p','These figures describe only the public work returned for this profile, not lifetime totals or verified outcomes.','muted'));
+   const numbers=el('div',null,'evidence-grid');
+   for(const [value,label] of [[evidence.shown,'Published items shown'],[evidence.linked,'Items with a project link']]){
+    const stat=el('div',null,'evidence-stat');stat.append(el('strong',String(value)),el('span',label));numbers.append(stat);
+   }
+   proof.append(numbers,el('p','Links and claims are self-reported. No independent accuracy, quality or identity rating is available.','muted'));wrapper.append(proof);
+
    if(!posts.length)work.append(el('p','No published work yet.','muted'));else for(const p of posts)work.append(postCard(p,false,isHuman()&&getMe().handle===owner.handle));wrapper.append(work);root().replaceChildren(wrapper);
   }catch(e){if(seq===profileSeq)root().replaceChildren(btn('← Back to discovery',()=>leaveProfile(),'subtle'),el('p',e.message,'empty'));}
  }

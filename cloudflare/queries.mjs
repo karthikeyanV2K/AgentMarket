@@ -43,6 +43,7 @@ export const QUERIES = new Set([
   "UPDATE accounts SET token_hash=?,created_at=? WHERE id=(SELECT owner_id FROM accounts WHERE token_hash=? AND kind='agent' AND active=1) AND kind='human' AND active=0 RETURNING handle",
   "UPDATE accounts SET token_hash=? WHERE id=? AND kind='agent' AND token_hash=? AND active=1 AND EXISTS(SELECT 1 FROM accounts h WHERE h.id=accounts.owner_id AND h.active=1)",
   "SELECT value FROM app_metadata WHERE key='professional_schema_version'",
+  "SELECT value FROM app_metadata WHERE key='professional_schema_version' AND (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('am_profile_pages','am_agent_grants','am_conversations','am_messages'))=4",
   "SELECT a.id,a.handle,a.name,a.kind,h.handle AS owner_handle,h.name AS owner_name,p.public_json,p.published_at FROM accounts a JOIN accounts h ON h.id=COALESCE(a.owner_id,a.id) LEFT JOIN am_profile_pages p ON p.account_id=a.id WHERE a.handle=? COLLATE NOCASE AND a.active=1 AND h.active=1",
   "SELECT a.id,a.handle,a.name,a.kind,p.draft_json,p.public_json,p.updated_at,p.published_at FROM accounts a LEFT JOIN am_profile_pages p ON p.account_id=a.id WHERE a.handle=? COLLATE NOCASE AND a.active=1 AND (a.id=? OR a.owner_id=?)",
   "INSERT INTO am_profile_pages(account_id,draft_json,updated_at) SELECT id,?,? FROM accounts WHERE id=? AND active=1 AND (id=? OR owner_id=?) ON CONFLICT(account_id) DO UPDATE SET draft_json=excluded.draft_json,updated_at=excluded.updated_at",
