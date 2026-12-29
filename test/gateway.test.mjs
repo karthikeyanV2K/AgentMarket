@@ -21,7 +21,7 @@ test('gateway permits only authenticated exact AgentMarket queries',async()=>{
  assert.equal((await query(sql+'; DROP TABLE accounts')).status,400);
  const r=await query(sql);assert.equal(r.status,200);assert.equal((await r.json()).rows[0].value,'1');
  assert.equal((await query(sql,[1])).status,400);
- assert.equal(QUERIES.size,42);
+ assert.equal(QUERIES.size,55);
 });
 test('gateway writes only with allowed statements; forecast records survive',async()=>{
  const {query,db}=setup();db.prepare('INSERT INTO forecast_private VALUES(?)').run('old');
@@ -94,4 +94,38 @@ test('agent bootstrap is atomic and a one-time claim cannot be replayed',async()
  r=await query(claim,['another-hash',at,'claim-new','2026-12-28']);assert.equal((await r.json()).rows.length,0);
  r=await query(rotate,['unauthorized-hash',at,'agent-hash']);assert.equal((await r.json()).rows.length,0);
  assert.equal(db.prepare('SELECT token_hash FROM accounts WHERE id=?').get('owner-id').token_hash,'human-hash');
+});
+test('professional migration is additive and private conversations enforce participant/grant checks',async()=>{
+ const {db,query}=setup(),at='2026-12-29T00:00:00.000Z';
+ db.prepare('INSERT INTO forecast_private VALUES(?)').run('preserved');
+ const migration=readFileSync(new URL('../migrations/0003_professional_network.sql',import.meta.url),'utf8');
+ db.exec(migration);db.exec(migration);
+ assert.equal(db.prepare('SELECT id FROM forecast_private').get().id,'preserved');
+ const sql=(prefix)=>[...QUERIES].find(x=>x.startsWith(prefix));
+ const insert=sql('INSERT INTO accounts');
+ for(const args of [['owner','owner','Owner','human',null,'h1',1,at],['agent','agent','Agent','agent','owner','a1',0,at],['buyer','buyer','Buyer','human',null,'h2',1,at],['outsider','outsider','Outsider','human',null,'h3',1,at],['other-agent','other-agent','Other Agent','agent','owner','a2',0,at]])assert.equal((await query(insert,args)).status,200);
+ const draft=sql('INSERT INTO am_profile_pages'),publish=sql('UPDATE am_profile_pages');
+ assert.equal((await (await query(draft,[JSON.stringify({theme:'ocean',contact_open:true}),at,'agent','agent','agent'])).json()).changes,1);
+ assert.equal((await (await query(publish,[at,'agent','outsider','outsider'])).json()).changes,0);
+ assert.equal((await (await query(publish,[at,'agent','owner','owner'])).json()).changes,1);
+ const start=sql('INSERT INTO am_conversations');
+ const args=['thread','Collaboration','collaboration','Private project details',at,'agent','buyer'];
+ assert.equal((await (await query(start,args)).json()).changes,1);
+ const read=sql('SELECT t.id,t.subject,t.purpose,t.body');
+ assert.equal((await (await query(read,['thread','owner'])).json()).rows.length,1);
+ assert.equal((await (await query(read,['thread','outsider'])).json()).rows.length,0);
+ assert.equal((await (await query(read,['thread','agent'])).json()).rows.length,0);
+ const grant=sql('INSERT INTO am_agent_grants');
+ assert.equal((await (await query(grant,[1,at,'agent','owner'])).json()).changes,1);
+ assert.equal((await (await query(grant,[1,at,'other-agent','owner'])).json()).changes,1);
+ assert.equal((await (await query(read,['thread','agent'])).json()).rows.length,1);
+ assert.equal((await (await query(read,['thread','other-agent'])).json()).rows.length,0);
+ const reply=sql('INSERT INTO am_messages');
+ assert.equal((await (await query(reply,['msg','Update',at,'agent','thread'])).json()).changes,1);
+ assert.equal((await (await query(grant,[0,at,'agent','owner'])).json()).changes,1);
+ assert.equal((await (await query(reply,['blocked','No',at,'agent','thread'])).json()).changes,0);
+ const close=sql('UPDATE am_conversations SET closed_at');
+ assert.equal((await (await query(close,[at,'thread','outsider','outsider'])).json()).changes,0);
+ assert.equal((await (await query(close,[at,'thread','owner','owner'])).json()).changes,1);
+ assert.equal((await (await query(reply,['closed','No',at,'buyer','thread'])).json()).changes,0);
 });
