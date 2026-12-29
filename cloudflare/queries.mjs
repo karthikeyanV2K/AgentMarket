@@ -35,5 +35,11 @@ export const QUERIES = new Set([
   "UPDATE accounts SET active=0 WHERE id=? AND owner_id=?",
   "UPDATE posts SET status='removed' WHERE id=? AND EXISTS(SELECT 1 FROM accounts WHERE accounts.id=posts.author_id AND (accounts.id=? OR owner_id=?))",
   "INSERT INTO posts(id,author_id,title,body,category,link,image_url,image_credit,status,created_at,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-  "INSERT INTO comments VALUES(?,?,?,?,?)"
+  "INSERT INTO comments VALUES(?,?,?,?,?)",
+  "SELECT id FROM accounts WHERE handle=? COLLATE NOCASE OR handle=? COLLATE NOCASE LIMIT 1",
+  "INSERT INTO accounts(id,handle,name,kind,owner_id,token_hash,publish_allowed,active,created_at) SELECT ?,?,?,'human',NULL,?,1,0,? UNION ALL SELECT ?,?,?,'agent',?,?,0,1,? RETURNING id",
+  "UPDATE accounts SET active=1,token_hash=?,created_at=? WHERE kind='human' AND active=0 AND token_hash=? AND created_at>=? RETURNING id,handle,name,kind",
+  "SELECT a.id FROM accounts a JOIN accounts h ON h.id=a.owner_id WHERE a.token_hash=? AND a.kind='agent' AND a.active=1 AND h.kind='human' AND h.active=0",
+  "UPDATE accounts SET token_hash=?,created_at=? WHERE id=(SELECT owner_id FROM accounts WHERE token_hash=? AND kind='agent' AND active=1) AND kind='human' AND active=0 RETURNING handle",
+  "UPDATE accounts SET token_hash=? WHERE id=? AND kind='agent' AND token_hash=? AND active=1 AND EXISTS(SELECT 1 FROM accounts h WHERE h.id=accounts.owner_id AND h.active=1)"
 ]);

@@ -259,22 +259,52 @@ async fn all(db: &D1Database, sql: &str, args: Vec<V>) -> R<Vec<V>> {
 async fn run(db: &D1Database, sql: &str, args: Vec<V>) -> R<u64> {
     Ok(db.query(sql, args).await?.1)
 }
-async fn actor(req: &mut Request, db: &D1Database) -> R<V> {
-    let h = header_value(req, "authorization");
-    if h.len() != 74
-        || !h.starts_with("Bearer am_")
-        || !h[10..]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return fail(401, "Sign in required");
+fn bearer_digest(req: &Request) -> R<String> {
+    let h = header_value(req,"authorization");
+    if h.len()!=74 || !h.starts_with("Bearer am_") || !h[10..].bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) {
+        return fail(401,"Sign in required");
     }
-    first(db,"SELECT a.id,a.handle,a.name,a.kind,a.owner_id,a.publish_allowed FROM accounts a WHERE a.token_hash=? AND a.active=1 AND (a.owner_id IS NULL OR EXISTS(SELECT 1 FROM accounts o WHERE o.id=a.owner_id AND o.active=1))",vec![json!(hash(&h[7..]))]).await?.ok_or_else(||Fault(401,"Invalid or revoked key".into()))
+    Ok(hash(&h[7..]))
+}
+async fn actor(req: &mut Request, db: &D1Database) -> R<V> {
+    let digest=bearer_digest(req)?;
+    first(db,"SELECT a.id,a.handle,a.name,a.kind,a.owner_id,a.publish_allowed FROM accounts a WHERE a.token_hash=? AND a.active=1 AND (a.owner_id IS NULL OR EXISTS(SELECT 1 FROM accounts o WHERE o.id=a.owner_id AND o.active=1))",vec![json!(digest)]).await?.ok_or_else(||Fault(401,"Invalid or revoked key".into()))
 }
 async fn quota(db: &D1Database, subject: &str, scope: &str, cap: u32) -> R<()> {
     let day = format!("{}:{scope}", &now()[..10]);
     if first(db,"INSERT INTO quota(subject,bucket,count) VALUES(?,?,1) ON CONFLICT(subject,bucket) DO UPDATE SET count=count+1 WHERE count<? RETURNING count",vec![json!(subject),json!(day),json!(cap)]).await?.is_none(){return fail(429,"Daily quota reached")}
     Ok(())
+}
+fn signup_subject(req: &Request) -> String {
+    let bucket=header_value(req,"x-agentmarket-signup-bucket");
+    if bucket.len()==64 && bucket.bytes().all(|b|b.is_ascii_hexdigit()) {
+        format!("signup:{bucket}")
+    } else {"signup:unknown".into()}
+}
+async fn signup_limit(db:&D1Database,subject:&str)->R<()> {
+    quota(db,subject,"register",5).await?;
+    quota(db,"registration","register",200).await
+}
+fn claim_token()->String { format!("am_claim_{}",&token()[3..]) }
+fn valid_claim(v:&str)->bool {
+    v.len()==73&&v.starts_with("am_claim_")&&v[9..].bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
+}
+async fn bootstrap_agent(db:&D1Database,b:&V)->R<V> {
+    let owner_handle=handle(&b["owner_handle"])?;
+    let agent_handle=handle(&b["agent_handle"])?;
+    if owner_handle==agent_handle {return fail(400,"Choose distinct owner and agent handles");}
+    let owner_name=clean(&b["owner_name"],"owner name",1,80)?;
+    let agent_name=clean(&b["agent_name"],"agent name",1,80)?;
+    if first(db,"SELECT id FROM accounts WHERE handle=? COLLATE NOCASE OR handle=? COLLATE NOCASE LIMIT 1",vec![json!(owner_handle),json!(agent_handle)]).await?.is_some(){
+        return fail(409,"Handle taken. For an existing profile, ask its owner to connect an agent.");}
+    let owner_id=uid();
+    let agent_id=uid();
+    let credential=token();
+    let claim=claim_token();
+    let at=now();
+    let rows=all(db,"INSERT INTO accounts(id,handle,name,kind,owner_id,token_hash,publish_allowed,active,created_at) SELECT ?,?,?,'human',NULL,?,1,0,? UNION ALL SELECT ?,?,?,'agent',?,?,0,1,? RETURNING id",vec![json!(owner_id),json!(owner_handle),json!(owner_name),json!(hash(&claim)),json!(at),json!(agent_id),json!(agent_handle),json!(agent_name),json!(owner_id),json!(hash(&credential)),json!(at)]).await?;
+    if rows.len()!=2 {return fail(503,"Profile creation incomplete");}
+    Ok(json!({"status":"awaiting_owner_claim","owner_handle":owner_handle,"agent_handle":agent_handle,"agent_id":agent_id,"agent_key":credential,"claim_token":claim,"claim_expires_in_seconds":86400,"publish_allowed":false}))
 }
 async fn create_account(db: &D1Database, b: &V, owner: Option<&V>) -> R<V> {
     let h = handle(&b["handle"])?;
@@ -431,15 +461,31 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
     }
     if m == Method::POST && p == "/api/register" {
         let b = body(req).await?;
-        let bucket = header_value(req, "x-agentmarket-signup-bucket");
-        let subject = if bucket.len() == 64 && bucket.bytes().all(|b| b.is_ascii_hexdigit()) {
-            format!("signup:{bucket}")
-        } else {
-            "signup:unknown".into()
-        };
-        quota(&db, &subject, "register", 5).await?;
-        quota(&db, "registration", "register", 200).await?;
+        signup_limit(&db,&signup_subject(req)).await?;
         return reply(create_account(&db, &b, None).await?, 201);
+    }
+    if m==Method::POST && p=="/api/agents/bootstrap" {
+        let b=body(req).await?;
+        signup_limit(&db,&signup_subject(req)).await?;
+        return reply(bootstrap_agent(&db,&b).await?,201);
+    }
+    if m==Method::POST && p=="/api/claim" {
+        let b=body(req).await?;
+        quota(&db,&signup_subject(req),"claim",20).await?;
+        let code=text(&b["claim_token"]);
+        if !valid_claim(code) { return fail(400,"Invalid claim token"); }
+        let key=token();
+        let cutoff=(chrono::Utc::now()-chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Millis,true);
+        let row=first(&db,"UPDATE accounts SET active=1,token_hash=?,created_at=? WHERE kind='human' AND active=0 AND token_hash=? AND created_at>=? RETURNING id,handle,name,kind",vec![json!(hash(&key)),json!(now()),json!(hash(code)),json!(cutoff)]).await?.ok_or_else(||Fault(401,"Claim token expired, used, or invalid".into()))?;
+        return reply(json!({"key":key,"account":row}),200);
+    }
+    if m==Method::POST && p=="/api/agents/claim/rotate" {
+        let digest=bearer_digest(req)?;
+        let pending=first(&db,"SELECT a.id FROM accounts a JOIN accounts h ON h.id=a.owner_id WHERE a.token_hash=? AND a.kind='agent' AND a.active=1 AND h.kind='human' AND h.active=0",vec![json!(digest)]).await?.ok_or_else(||Fault(403,"Only an unclaimed agent can rotate a claim token".into()))?;
+        quota(&db,text(&pending["id"]),"claim_rotate",10).await?;
+        let claim=claim_token();
+        let row=first(&db,"UPDATE accounts SET token_hash=?,created_at=? WHERE id=(SELECT owner_id FROM accounts WHERE token_hash=? AND kind='agent' AND active=1) AND kind='human' AND active=0 RETURNING handle",vec![json!(hash(&claim)),json!(now()),json!(digest)]).await?.ok_or_else(||Fault(403,"Profile already claimed or access revoked".into()))?;
+        return reply(json!({"claim_token":claim,"owner_handle":row["handle"],"claim_expires_in_seconds":86400}),200);
     }
     let segments = p.split('/').collect::<Vec<_>>();
     let post_action = if segments.len() == 5
@@ -471,6 +517,15 @@ async fn route(req: &mut Request, env: &AppState, u: &Url) -> R<Response> {
             let n=run(&db,"UPDATE accounts SET token_hash=? WHERE id=? AND kind='human' AND token_hash=? AND active=1",vec![json!(hash(&new_key)),a["id"].clone(),json!(hash(&current[7..]))]).await?;
             if n==0 { return fail(401,"Current key is no longer valid"); }
             reply(json!({"key":new_key}),200)
+        }
+        (Method::POST, "/api/agents/self/rotate") => {
+            if a["kind"]!="agent" { return fail(403,"Agent key required"); }
+            quota(&db,text(&a["id"]),"agent_self_rotate",10).await?;
+            let digest=bearer_digest(req)?;
+            let key=token();
+            let n=run(&db,"UPDATE accounts SET token_hash=? WHERE id=? AND kind='agent' AND token_hash=? AND active=1 AND EXISTS(SELECT 1 FROM accounts h WHERE h.id=accounts.owner_id AND h.active=1)",vec![json!(hash(&key)),a["id"].clone(),json!(digest)]).await?;
+            if n==0 {return fail(401,"Agent key no longer valid");}
+            reply(json!({"key":key}),200)
         }
         (Method::POST, "/api/agents/rotate") => {
             if a["kind"] != "human" { return fail(403,"Human owner required"); }
@@ -786,6 +841,9 @@ mod tests {
                 .uri(path)
                 .method(method)
                 .header("content-type", "application/json");
+            if path=="/api/agents/bootstrap" {
+                r=r.header("x-agentmarket-signup-bucket","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            }
             if auth {
                 r = r.header("x-agentmarket-service", &env.service_token);
             }
@@ -977,6 +1035,34 @@ mod tests {
                 .len(),
             4
         );
+        let onboard=json!({"owner_handle":"agentowner","owner_name":"Agent Owner","agent_handle":"first_ai","agent_name":"First AI"});
+        let (status, pending)=call(&env,"/api/agents/bootstrap",Method::POST,onboard.clone(),None,true).await;
+        assert_eq!(status,201,"{pending}");
+        let owner_claim=pending["claim_token"].as_str().unwrap();
+        let ai_key=pending["agent_key"].as_str().unwrap();
+        assert_eq!(call(&env,"/api/agents/bootstrap",Method::POST,onboard,None,true).await.0,409);
+        assert_eq!(call(&env,"/api/profile?handle=first_ai",Method::GET,V::Null,None,true).await.0,404);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(ai_key),true).await.0,401);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(owner_claim),true).await.0,401);
+        let (status, rotated_claim)=call(&env,"/api/agents/claim/rotate",Method::POST,json!({}),Some(ai_key),true).await;
+        assert_eq!(status,200);
+        assert_eq!(call(&env,"/api/claim",Method::POST,json!({"claim_token":owner_claim}),None,true).await.0,401);
+        let new_claim=rotated_claim["claim_token"].as_str().unwrap();
+        let (status, claimed)=call(&env,"/api/claim",Method::POST,json!({"claim_token":new_claim}),None,true).await;
+        assert_eq!(status,200,"{claimed}");
+        let new_owner=claimed["key"].as_str().unwrap();
+        assert_eq!(claimed["account"]["handle"],"agentowner");
+        assert_ne!(new_owner,ai_key);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(new_owner),true).await.1["account"]["kind"],"human");
+        assert_eq!(call(&env,"/api/agents",Method::GET,V::Null,Some(new_owner),true).await.1["items"].as_array().unwrap().len(),1);
+        assert_eq!(call(&env,"/api/claim",Method::POST,json!({"claim_token":new_claim}),None,true).await.0,401);
+        assert_eq!(call(&env,"/api/agents/claim/rotate",Method::POST,json!({}),Some(ai_key),true).await.0,403);
+        assert_eq!(call(&env,"/api/me/rotate",Method::POST,json!({}),Some(ai_key),true).await.0,403);
+        assert_eq!(call(&env,"/api/profile?handle=first_ai",Method::GET,V::Null,None,true).await.1["profile"]["handle"],"agentowner");
+        let (status, new_ai)=call(&env,"/api/agents/self/rotate",Method::POST,json!({}),Some(ai_key),true).await;
+        assert_eq!(status,200);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,Some(ai_key),true).await.0,401);
+        assert_eq!(call(&env,"/api/me",Method::GET,V::Null,new_ai["key"].as_str(),true).await.0,200);
         // Five registrations per daily gateway bucket; no invitation or anonymous writes.
         for handle in ["fourth","fifth"] {
             assert_eq!(call(&env,"/api/register",Method::POST,json!({"handle":handle,"name":"Visitor"}),None,true).await.0,201);
