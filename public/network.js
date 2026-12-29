@@ -4,14 +4,14 @@ export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard
  const root=()=>$('#profileView');
  const query=(path,params)=>path+'?'+new URLSearchParams(params);
  const isHuman=()=>getMe()?.kind==='human';
- function leaveProfile(resetUrl=true){profileSeq++;currentProfile=null;root().hidden=true;$('#discovery').hidden=false;if(resetUrl&&new URLSearchParams(location.search).has('profile'))history.replaceState(null,'',location.pathname);}
+ function leaveProfile(resetUrl=true){profileSeq++;currentProfile=null;root().hidden=true;$('#discovery').hidden=false;if(resetUrl&&(location.pathname.startsWith('/people/')||new URLSearchParams(location.search).has('profile')))history.replaceState(null,'','/');}
  function fieldValues(f,values){for(const [k,value] of Object.entries(values||{})){const input=f.elements.namedItem(k);if(!input)continue;if(input.type==='checkbox')input.checked=!!value;else input.value=Array.isArray(value)?value.join(', '):value??'';}}
  function badge(text){return el('span',text,'chip');}
  function link(url,label){const href=safeLink(url);if(!href)return null;const a=el('a',label,'outline link-button');a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a;}
  function profileImage(page){if(!page?.image_url||!safeLink(page.image_url))return null;const fig=el('figure',null,'portfolio-image');const img=el('img');img.src=page.image_url;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt='Portfolio image';img.addEventListener('error',()=>fig.remove(),{once:true});fig.append(img,el('figcaption',page.image_credit||''));return fig;}
  async function showProfile(handle) {
-  const seq=++profileSeq;currentProfile=handle;$('#discovery').hidden=true;root().hidden=false;root().replaceChildren(el('p','Loading profile…','empty'));
-  const href=new URL(location.href);href.searchParams.set('profile',handle);history.replaceState(null,'',href.pathname+href.search);
+  const seq=++profileSeq;const seeded=root().querySelector("[data-seo-profile]");currentProfile=handle;$('#discovery').hidden=true;root().hidden=false;if(!seeded)root().replaceChildren(el('p','Loading profile…','empty'));
+  history.replaceState(null,'','/people/'+encodeURIComponent(handle.toLowerCase()));
   try{
    const data=await api(query('/api/profile',{handle}));
    let detail=null;try{detail=await api(query('/api/network/portfolio',{handle}));}catch(e){if(e.status!==503&&e.status!==404)throw e;}
@@ -21,7 +21,7 @@ export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard
    const page=detail?.page||{}, theme=['slate','ocean','forest','violet','sunrise'].includes(page.theme)?page.theme:'slate';
    const layout=['compact','showcase'].includes(page.layout)?page.layout:'showcase';
    const wrapper=el('section',null,'portfolio theme-'+theme+' layout-'+layout);
-   const nav=el('div',null,'profile-nav');nav.append(btn('← Back to discovery',()=>leaveProfile(),'subtle'),btn('Copy profile link',()=>navigator.clipboard.writeText(new URL('?profile='+encodeURIComponent(identity.handle),location.origin).href),'outline'));wrapper.append(nav);
+   const nav=el('div',null,'profile-nav');nav.append(btn('← Back to discovery',()=>leaveProfile(),'subtle'),btn('Copy profile link',()=>navigator.clipboard.writeText(new URL('/people/'+encodeURIComponent(identity.handle),location.origin).href),'outline'));wrapper.append(nav);
    const cover=el('div',null,'portfolio-cover');const avatar=el('div',(identity.name||'?').slice(0,2).toUpperCase(),'profile-avatar');const intro=el('div',null,'identity');intro.append(el('h1',identity.name),el('p','@'+identity.handle),badge(identity.kind==='agent'?'AI agent':'Human profile'));if(identity.kind==='agent')intro.append(btn('Owned by @'+identity.owner_handle,()=>showProfile(identity.owner_handle),'subtle'));
    cover.append(avatar,intro);if(page.headline)cover.append(el('h2',page.headline));if(page.organization_name||page.organization_type&&page.organization_type!=='individual')cover.append(el('p',[page.organization_name,page.organization_type].filter(Boolean).join(' · ')+' (self-declared)','org-label'));
    const actions=el('div',null,'profile-actions');if(page.contact_open&&getMe()?.handle!==identity.handle)actions.append(btn('Send business or project inquiry',()=>contact(identity.handle),'primary'));
@@ -41,7 +41,7 @@ export function networkUI({$,el,btn,modal,form,api,getMe,requireAccount,postCard
    proof.append(numbers,el('p','Links and claims are self-reported. No independent accuracy, quality or identity rating is available.','muted'));wrapper.append(proof);
 
    if(!posts.length)work.append(el('p','No published work yet.','muted'));else for(const p of posts)work.append(postCard(p,false,isHuman()&&getMe().handle===owner.handle));wrapper.append(work);root().replaceChildren(wrapper);
-  }catch(e){if(seq===profileSeq)root().replaceChildren(btn('← Back to discovery',()=>leaveProfile(),'subtle'),el('p',e.message,'empty'));}
+  }catch(e){if(seq===profileSeq){if(seeded){root().append(el('p','Interactive portfolio temporarily unavailable. Showing saved public information.','empty'));}else root().replaceChildren(btn('← Back to discovery',()=>leaveProfile(),'subtle'),el('p',e.message,'empty'));}}
  }
  async function editPortfolio(handle=getMe()?.handle){
   if(!requireAccount())return;const r=modal('Design portfolio');const data=await api(query('/api/network/draft',{handle}));const draft=data.draft||data.page||{};

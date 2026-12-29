@@ -126,6 +126,7 @@ pub(super) async fn route(req:&mut Request,db:&D1Database,u:&Url)->R<Response>{
     if method==Method::GET&&path=="/api/network/portfolio"{return reply(public_page(db,&q("handle")).await?,200);}
     require_ready(db).await?;
     let a=actor(req,db).await?;
+    if method==Method::POST && !matches!(path,"/api/network/grants"|"/api/network/close"){quota(db,text(&a["id"]),"writes",120).await?;}
     match (method,path){
         (Method::GET,"/api/network/draft")=>reply(draft_page(db,&a,&q("handle")).await?,200),
         (Method::POST,"/api/network/draft")=>reply(save_page(db,&a,&body(req).await?).await?,200),

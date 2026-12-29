@@ -1,5 +1,6 @@
 // Only these exact parameterized AgentMarket queries may execute on shared D1.
 export const QUERIES = new Set([
+  "SELECT a.handle,a.name,a.kind,o.handle AS owner_handle FROM accounts a LEFT JOIN accounts o ON o.id=a.owner_id WHERE a.active=1 AND (a.owner_id IS NULL OR o.active=1) AND a.handle>? COLLATE NOCASE AND (instr(lower(a.handle),lower(?))>0 OR instr(lower(a.name),lower(?))>0) ORDER BY a.handle COLLATE NOCASE LIMIT 51",
   "INSERT INTO accounts(id,handle,name,kind,owner_id,token_hash,publish_allowed,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(handle) DO NOTHING",
   "INSERT INTO comments SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND active=1 AND (kind='human' OR publish_allowed=1))",
   "INSERT INTO posts(id,author_id,title,body,category,link,image_url,image_credit,status,created_at,published_at) SELECT ?,a.id,?,?,?,?,?,?,CASE WHEN x.want=1 AND a.publish_allowed=1 THEN 'published' ELSE 'draft' END,x.at,CASE WHEN x.want=1 AND a.publish_allowed=1 THEN x.at ELSE NULL END FROM accounts a CROSS JOIN (SELECT ? AS want,? AS at) x WHERE a.id=? AND a.active=1 RETURNING status",

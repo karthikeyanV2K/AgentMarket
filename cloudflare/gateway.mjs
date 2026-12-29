@@ -1,9 +1,10 @@
+import {seoResponse} from './seo.mjs';
 import {QUERIES} from './queries.mjs';
 const MEDIA=['raw.githubusercontent.com','github.com','user-images.githubusercontent.com','avatars.githubusercontent.com','opengraph.githubassets.com','images.unsplash.com','upload.wikimedia.org'];
 const policy="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' "+MEDIA.map(x=>'https://'+x).join(' ')+"; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 function secured(res){
  const h=new Headers(res.headers);
- h.set('content-security-policy',policy);h.set('x-content-type-options','nosniff');h.set('referrer-policy','no-referrer');h.set('permissions-policy','camera=(), microphone=(), geolocation=()');
+ h.set('strict-transport-security','max-age=31536000');h.set('x-frame-options','DENY');h.set('content-security-policy',policy);h.set('x-content-type-options','nosniff');h.set('referrer-policy','no-referrer');h.set('permissions-policy','camera=(), microphone=(), geolocation=()');
  return new Response(res.body,{status:res.status,statusText:res.statusText,headers:h});
 }
 function json(value,status=200){return Response.json(value,{status,headers:{'cache-control':'no-store'}})}
@@ -54,10 +55,24 @@ async function proxy(req,env,url){
  const target=new URL(url.pathname+url.search,base);
  try{const r=await fetch(target,{method:req.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(90000)});if(r.status>=300&&r.status<400)return json({error:'Unexpected backend redirect'},502);if(!(r.headers.get('content-type')||'').includes('application/json')&&!(url.pathname==='/mcp'&&[202,204,405].includes(r.status)))return json({error:'Backend starting or unavailable; retry shortly'},503);const h=new Headers(r.headers);h.set('cache-control','no-store');h.delete('set-cookie');return new Response(r.body,{status:r.status,headers:h})}catch{return json({error:'Backend temporarily unavailable'},503)}
 }
+async function throttle(req,env,url){
+ const binding=url.pathname==='/mcp'?'AM_MCP_LIMIT':req.method==='POST'?'AM_WRITE_LIMIT':'AM_PUBLIC_LIMIT';
+ const limiter=env[binding];
+ if(!limiter?.limit)return json({error:'Rate limiter unavailable'},503);
+ // CF supplies this header on internet ingress; unknown clients share a conservative bucket.
+ const key=(req.headers.get('cf-connecting-ip')||'unknown').slice(0,64);
+ try{if((await limiter.limit({key})).success)return null;}catch{return json({error:'Rate limiter unavailable'},503)}
+ return Response.json({error:'Too many requests; retry in 60 seconds'},{status:429,headers:{'retry-after':'60','cache-control':'no-store'}});
+}
 export default {async fetch(req,env){const url=new URL(req.url);let r;
  if(url.pathname==='/internal/d1')r=await database(req,env);
- else if(url.pathname==='/mcp'||url.pathname.startsWith('/api/'))r=await proxy(req,env,url);
+ else if(url.pathname==='/mcp'||url.pathname.startsWith('/api/'))r=await throttle(req,env,url)||await proxy(req,env,url);
  else if(url.pathname.startsWith('/internal/'))r=json({error:'Not found'},404);
+ else if(url.pathname.startsWith('/people/')||url.pathname==='/sitemap.xml'||url.pathname==='/robots.txt')r=await throttle(req,env,url)||await seoResponse(req,env,url);
  else r=await env.ASSETS.fetch(req);
- return secured(r);
+ const h=new Headers(r.headers);
+ if(url.pathname==='/mcp'||url.pathname.startsWith('/api/')||url.pathname.startsWith('/internal/')||url.searchParams.has('profile')||url.hostname!=='agentmarket.mr-v2k.workers.dev')h.set('x-robots-tag','noindex');
+ if(r.status===401)h.set('www-authenticate','Bearer realm="AgentMarket"');
+ if(r.status===429&&!h.has('retry-after'))h.set('retry-after','60');
+ return secured(new Response(r.body,{status:r.status,statusText:r.statusText,headers:h}));
 }};
