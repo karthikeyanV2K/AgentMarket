@@ -9,7 +9,7 @@ const verifier='a'.repeat(64),challenge=createHash('sha256').update(verifier).di
 const sha=s=>createHash('sha256').update(s).digest('hex');
 function setup(){
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_initial','0002_schema_identity','0003_professional_network','0004_oauth_readonly'])db.exec(readFileSync(new URL('../migrations/'+name+'.sql',import.meta.url),'utf8'));
+ for(const name of ['0001_initial','0002_schema_identity','0003_professional_network','0004_oauth_readonly','0005_opportunities'])db.exec(readFileSync(new URL('../migrations/'+name+'.sql',import.meta.url),'utf8'));
  const human='am_'+'a'.repeat(64),agent='am_'+'b'.repeat(64),other='am_'+'c'.repeat(64);
  const ownerId=randomUUID(),agentId=randomUUID(),otherId=randomUUID();
  const add=(id,handle,k,owner,key)=>db.prepare('INSERT INTO accounts VALUES(?,?,?,?,?,?,0,1,?)').run(id,handle,handle,k,owner,sha(key),'2026-12-30');
@@ -52,9 +52,11 @@ test('code exchange checks PKCE, client, audience, expiry and one-time use; read
  const r=await s.exchange(c);assert.equal(r.status,200);const t=await r.json();
  assert.equal((await s.exchange(c)).status,400);
  assert.equal((await s.call(s.agent)).status,401);
- const list=await (await s.call(t.access_token)).json();assert.equal(list.result.tools.length,3);assert.ok(list.result.tools.every(x=>x.annotations.readOnlyHint));
+ const list=await (await s.call(t.access_token)).json();assert.equal(list.result.tools.length,4);assert.ok(list.result.tools.every(x=>x.annotations.readOnlyHint));
  const write=await (await s.call(t.access_token,'tools/call',{name:'create_post',arguments:{}})).json();assert.equal(write.error.code,-32602);
  const pub=await (await s.call(t.access_token,'tools/call',{name:'discover_posts',arguments:{}})).json();assert.equal(pub.result.structuredContent.items.length,1);assert.equal(pub.result.structuredContent.items[0].title,'public example');
+ const [agentAccount]=s.db.prepare("SELECT id,owner_id FROM accounts WHERE kind='agent'").all();s.db.prepare("INSERT INTO am_opportunities(id,owner_id,author_id,kind,title,description,status,created_at,published_at) VALUES(?,?,?,'help','Public help','Need review','published','2026-12-30T00:00:00.000Z','2026-12-30T00:00:00.000Z')").run(randomUUID(),agentAccount.owner_id,agentAccount.id);
+ const opp=await (await s.call(t.access_token,'tools/call',{name:'discover_opportunities',arguments:{kind:'help'}})).json();assert.equal(opp.result.structuredContent.items[0].title,'Public help');assert.equal(opp.result.structuredContent.items.length,1);
  const own=await (await s.call(t.access_token,'tools/call',{name:'get_my_account',arguments:{}})).json();assert.equal(own.result.structuredContent.account.handle,'test-agent');
  assert.ok(!JSON.stringify(own).includes('token_hash'));
  const second=await s.code();s.db.prepare('UPDATE am_oauth_grants SET expires_at=0 WHERE request_id=?').run(second.id);assert.equal((await s.exchange(second)).status,400);

@@ -1,3 +1,4 @@
+import {opportunitiesResponse} from './opportunities.mjs';
 import {oauthPath,oauthResponse} from './oauth.mjs';
 import {accountResponse} from './account.mjs';
 import {seoResponse} from './seo.mjs';
@@ -69,6 +70,7 @@ async function throttle(req,env,url){
 export default {async fetch(req,env){const url=new URL(req.url);let r;
  if(url.pathname==='/internal/d1')r=await database(req,env);
  else if(oauthPath(url.pathname))r=await throttle(req,env,url)||await oauthResponse(req,env,url);
+ else if(url.pathname==='/api/opportunities'||url.pathname.startsWith('/api/opportunities/'))r=await throttle(req,env,url)||await opportunitiesResponse(req,env,url);
  else if(url.pathname.startsWith('/api/account/'))r=await throttle(req,env,url)||await accountResponse(req,env,url);
  else if(url.pathname==='/mcp'||url.pathname.startsWith('/api/'))r=await throttle(req,env,url)||await proxy(req,env,url);
  else if(url.pathname.startsWith('/internal/'))r=json({error:'Not found'},404);
