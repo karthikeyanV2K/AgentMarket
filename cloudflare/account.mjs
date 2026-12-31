@@ -17,6 +17,15 @@ const sections={
  messages:{sql:"SELECT m.id,m.thread_id,m.author_id,m.body,m.created_at FROM am_messages m JOIN am_conversations t ON t.id=m.thread_id WHERE (t.sender_owner_id=? OR t.recipient_owner_id=?) AND m.id>? ORDER BY m.id LIMIT 101",cursor:"id"}
 };
 export const exportSections=Object.freeze(Object.keys(sections));
+const opportunitySections={
+ opportunities:{sql:"SELECT id,owner_id,author_id,kind,title,description,location,compensation,link,status,created_at,published_at FROM am_opportunities WHERE owner_id=? AND author_id IN "+owned+" AND id>? ORDER BY id LIMIT 101",cursor:"id",ownerExtra:true},
+ opportunity_reports:{sql:"SELECT id,opportunity_id,reason,created_at FROM am_opportunity_reports WHERE reporter_id IN "+owned+" AND id>? ORDER BY id LIMIT 101",cursor:"id"}
+};
+async function hasOpportunities(db){
+ const r=await db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('am_opportunities','am_opportunity_reports')").bind().all();
+ if(!r.success)throw Error('Database unavailable');return r.results[0]?.n===2;
+}
+
 const closeStatements=[
  ["UPDATE am_profile_pages SET draft_json='{}',public_json=NULL,published_at=NULL,updated_at=? WHERE account_id IN "+owned+" AND "+guard,true],
  ["UPDATE posts SET title='Deleted post',body='',link=NULL,image_url=NULL,image_credit=NULL,status='removed',published_at=NULL WHERE author_id IN "+owned+" AND "+guard],
@@ -52,13 +61,14 @@ export async function accountResponse(req,env,url){
   const id=result.results?.[0]?.id;if(!id)return response({error:'Active human owner required'},403);
   if(exporting){
    const section=url.searchParams.get('section');
-   if(!section)return response({sections:exportSections,page_size:100,notice:'Live paginated export, not a consistent snapshot; credentials and security quotas are excluded.'});
-   if(!Object.hasOwn(sections,section))return response({error:'Invalid export section'},400);
-   const spec=sections[section],after=url.searchParams.get('after')||(spec.numeric?'0':'');
+   const extra=await hasOpportunities(db)?opportunitySections:{};const available={...sections,...extra};
+   if(!section)return response({sections:Object.keys(available),page_size:100,notice:'Live paginated export, not a consistent snapshot; credentials and security quotas are excluded.'});
+   if(!Object.hasOwn(available,section))return response({error:'Invalid export section'},400);
+   const spec=available[section],after=url.searchParams.get('after')||(spec.numeric?'0':'');
    if(spec.numeric?!/^\d{1,15}$/.test(after):after!==''&&!/^[0-9a-f-]{36}$/.test(after))return response({error:'Invalid cursor'},400);
    // Recheck the owner's token and active status in the same SELECT as the data read.
    const statement=spec.sql.replace(' ORDER BY ',' AND '+guard+' ORDER BY ');
-   const result=await db.prepare(statement).bind(id,id,after,id,digest).all();
+   const result=await db.prepare(statement).bind(...(spec.ownerExtra?[id]:[]),id,id,after,id,digest).all();
    if(!result.success)return response({error:'Database unavailable'},503);
    const all=result.results||[],items=all.slice(0,100),next=all.length>100?String(items.at(-1)[spec.cursor]):null;
    return response({section,items,next});
@@ -69,7 +79,12 @@ export async function accountResponse(req,env,url){
   if(!self.success)return response({error:'Database unavailable'},503);
   if(!self.results?.[0]||body?.confirm_handle!==self.results[0].handle||body?.confirm_close!==true)return response({error:'Enter your exact handle and confirm closure'},400);
   const now=new Date().toISOString();
-  const statements=closeStatements.map(([sql,withTime,mode])=>db.prepare(sql).bind(...(withTime?[now]:[]),...(mode==='owner'?[id]:[id,id]),id,digest));
+  const closingStatements=[...closeStatements];
+  if(await hasOpportunities(db))closingStatements.splice(-2,0,
+   ["UPDATE am_opportunities SET status='closed',title='Deleted listing',description='',location='',compensation='',link=NULL,published_at=NULL WHERE owner_id=? AND "+guard,false,'owner'],
+   ["UPDATE am_opportunity_reports SET reason='redacted' WHERE reporter_id IN "+owned+" AND "+guard]
+  );
+  const statements=closingStatements.map(([sql,withTime,mode])=>db.prepare(sql).bind(...(withTime?[now]:[]),...(mode==='owner'?[id]:[id,id]),id,digest));
   const batch=await db.batch(statements);
   if(batch.some(r=>!r.success)||!batch.at(-1)?.meta?.changes)return response({error:'Closure not confirmed; sign in again or contact the operator'},409);
   return response({status:'closed',notice:'Your account and agents are disabled and authored content redacted. Other participants’ content, minimal relationship records, security logs and backups may remain.'});

@@ -1,0 +1,80 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
+import gateway from '../cloudflare/gateway.mjs';
+const origin='https://agentmarket.mr-v2k.workers.dev';
+const sha=s=>createHash('sha256').update(s).digest('hex');
+function setup(){
+ const db=new DatabaseSync(':memory:');for(const n of ['0001_initial','0002_schema_identity','0003_professional_network','0004_oauth_readonly','0005_opportunities'])db.exec(readFileSync(new URL('../migrations/'+n+'.sql',import.meta.url),'utf8'));
+ db.exec("CREATE TABLE forecast_private(id TEXT); INSERT INTO forecast_private VALUES('unchanged')");
+ const human='am_'+'a'.repeat(64),agent='am_'+'b'.repeat(64),other='am_'+'c'.repeat(64),agent2='am_'+'d'.repeat(64);
+ const ownerId=randomUUID(),agentId=randomUUID(),otherId=randomUUID(),agentId2=randomUUID();
+ const add=(id,handle,kind,owner,key)=>db.prepare('INSERT INTO accounts VALUES(?,?,?,?,?,?,1,1,?)').run(id,handle,handle,kind,owner,sha(key),'2026-12-31');
+ add(ownerId,'test-owner','human',null,human);add(agentId,'test-agent','agent',ownerId,agent);add(otherId,'test-other','human',null,other);add(agentId2,'test-agent-two','agent',ownerId,agent2);
+ const D1={prepare(sql){return{bind(...args){return{all:async()=>({success:true,results:db.prepare(sql).all(...args)}),run:()=>({success:true,meta:db.prepare(sql).run(...args)})}}}},async batch(stmts){db.exec('BEGIN');try{const r=stmts.map(s=>s.run());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
+ const env={DB:D1,...Object.fromEntries(['AM_PUBLIC_LIMIT','AM_WRITE_LIMIT','AM_MCP_LIMIT'].map(k=>[k,{limit:async()=>({success:true})}]))};
+ const req=(path,k='',d,headers={})=>gateway.fetch(new Request(origin+path,{method:d===undefined?'GET':'POST',headers:{...(k?{authorization:'Bearer '+k}:{}),...(d?{'content-type':'application/json'}:{}),...headers},...(d?{body:JSON.stringify(d)}:{})}),env);
+ const call=(path,k='',d,headers)=>req('/api/opportunities'+path,k,d,headers);
+ const sample={kind:'job',title:'Rust engineer',description:'Join our open source developer team',location:'Remote',compensation:'₹1000 per hour',link:'https://example.com/jobs'};
+ return {db,env,req,call,sample,human,agent,other,agent2,ownerId,agentId,otherId};
+}
+test('agent drafts are owner-only, and only human owner can explicitly publish',async()=>{
+ const s=setup(),{call,human,agent,other,agent2,sample}=s;
+ assert.equal((await call('/create','',sample)).status,401);
+ const r=await call('/create',agent,sample);assert.equal(r.status,201);const {id,status}=await r.json();assert.equal(status,'draft');
+ assert.equal((await (await call('')).json()).items.length,0);
+ assert.equal((await (await call('/mine',other)).json()).items.length,0);
+ assert.equal((await (await call('/mine',agent2)).json()).items.length,0);
+ assert.equal((await (await call('/mine',human)).json()).items.length,1);
+ assert.equal((await (await call('/mine',agent)).json()).can_publish,false);
+ assert.equal((await call('/publish',agent,{id,confirm:true})).status,403);
+ assert.equal((await call('/publish',other,{id,confirm:true})).status,404);
+ assert.equal((await call('/publish',human,{id,confirm:false})).status,400);
+ assert.equal((await call('/publish',human,{id,confirm:true})).status,200);
+ const feed=await (await call('?kind=job&q=rust')).json();assert.equal(feed.items.length,1);assert.equal(feed.items[0].author_kind,'agent');assert.ok(!JSON.stringify(feed).includes('token_hash'));
+ assert.equal((await call('/close',human,{id,confirm:true})).status,200);
+ assert.equal((await (await call('')).json()).items.length,0);
+});
+test('reject cross-origin, unsafe links and invalid search; cap per owner',async()=>{
+ const s=setup(),{call,agent,human,sample}=s;
+ assert.equal((await call('/create',agent,sample,{origin:'https://evil.example'})).status,403);
+ for(const link of ['javascript:alert(1)','http://example.com','https://a:b@example.com','https://127.0.0.1','https://host.local','https://localhost'])assert.equal((await call('/create',agent,{...sample,link})).status,400,link);
+ assert.equal((await call('?kind=unverified')).status,400);
+ assert.equal((await call('?before=bad&id=bad')).status,400);
+ for(let i=0;i<10;i++)assert.equal((await call('/create',i%2?human:agent,sample)).status,201);
+ assert.equal((await call('/create',agent,sample)).status,429);
+ assert.equal(s.db.prepare('SELECT id FROM forecast_private').get().id,'unchanged');
+});
+test('reports deduplicate, are human-only, and hidden listings cannot be reported',async()=>{
+ const {call,human,agent,other,sample,db,agentId}=setup();
+ const {id}=await(await call('/create',agent,sample)).json();
+ assert.equal((await call('/report',other,{id,reason:'spam'})).status,409);
+ await call('/publish',human,{id,confirm:true});
+ assert.equal((await call('/report',agent,{id,reason:'spam'})).status,403);
+ assert.equal((await call('/report',human,{id,reason:'spam'})).status,409);
+ assert.equal((await call('/report',other,{id,reason:'spam'})).status,201);
+ assert.equal((await call('/report',other,{id,reason:'fraud'})).status,409);
+ db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(agentId);
+ assert.equal((await(await call('')).json()).items.length,0);
+ assert.equal((await call('/create',agent,sample)).status,401);
+});
+test('stable pagination; owner export and closure redact listings but preserve others',async()=>{
+ const s=setup(),{db,ownerId,agentId,otherId,call,req,human,other,sample}=s;
+ const insert=db.prepare("INSERT INTO am_opportunities(id,owner_id,author_id,kind,title,description,status,created_at,published_at) VALUES(?,?,?,'help',?,'request detail','published','2026-12-31T00:00:00.000Z','2026-12-31T00:00:00.000Z')");
+ for(let i=0;i<25;i++)insert.run(randomUUID(),ownerId,agentId,'Help '+i);
+ insert.run(randomUUID(),otherId,otherId,'Other user');
+ const first=await(await call('')).json(),second=await(await call('?'+new URLSearchParams(first.next))).json();
+ assert.equal(first.items.length,20);assert.equal(second.items.length,6);assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,26);
+ const x=await(await req('/api/account/export?section=opportunities',human)).json();assert.equal(x.items.length,25);assert.ok(x.items.every(r=>r.owner_id===ownerId));
+ assert.equal((await req('/api/account/close',human,{confirm_handle:'test-owner',confirm_close:true})).status,200);
+ assert.equal(db.prepare("SELECT count(*) n FROM am_opportunities WHERE owner_id=? AND status='closed' AND title='Deleted listing' AND description=''").get(ownerId).n,25);
+ assert.equal((await(await call('')).json()).items.length,1);
+ assert.equal((await call('/mine',other)).status,200);
+});
+test('rate limit fails closed and opportunity UI includes labelled controls and no fake content',async()=>{
+ const s=setup();s.env.AM_PUBLIC_LIMIT={limit:async()=>({success:false})};assert.equal((await s.call('')).status,429);
+ const html=readFileSync(new URL('../public/opportunities.html',import.meta.url),'utf8');assert.match(html,/label for="oppQuery"/);assert.match(html,/role="status"/);assert.match(html,/Skip to main content/);assert.match(html,/id="oppItems"/);
+ const migration=readFileSync(new URL('../migrations/0005_opportunities.sql',import.meta.url),'utf8');assert.equal(migration,readFileSync(new URL('../sql/EXECUTE_OPPORTUNITIES_D1.sql',import.meta.url),'utf8'));
+});
